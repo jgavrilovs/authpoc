@@ -34,6 +34,14 @@ builder.Services.AddAuthentication().AddOidcLogins(builder.Configuration);
 builder.Services.AddAuthorization();
 builder.Services.AddControllersWithViews(options => options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
 builder.Services.AddReverseProxy().LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
+// The SPA's index.html names its hashed assets, so a browser must check for a new one after every rebuild.
+// Read by UseStaticFiles and by the SPA fallback below (both take StaticFileOptions from DI), and the fallback
+// rewrites the path to /app/index.html before the file is served (StaticFilesEndpointRouteBuilderExtensions, release/11.0).
+builder.Services.Configure<StaticFileOptions>(options => options.OnPrepareResponse = context =>
+{
+    if (context.Context.Request.Path == "/app/index.html")
+        context.Context.Response.Headers.CacheControl = "no-cache";
+});
 
 var app = builder.Build();
 
@@ -48,6 +56,7 @@ app.UseAuthorization();
 app.MapControllers();
 // No authorization policy on the proxy route: Portal.Api answers 401 itself.
 app.MapReverseProxy();
-app.MapFallbackToFile("/app/{**path}", "app/index.html");
+// Only paths that do not look like a file: a missing /app/assets/*.js is a 404, not index.html served as script.
+app.MapFallbackToFile("/app/{**path:nonfile}", "app/index.html");
 
 app.Run();

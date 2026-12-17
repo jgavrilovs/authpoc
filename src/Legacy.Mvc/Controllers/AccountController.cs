@@ -34,7 +34,9 @@ public sealed class AccountController : Controller
     /// <summary>
     /// Ends the session here (Cookies removes the ticket from Redis), then at the user's own Keycloak realm.
     /// A request that is no longer signed in (session gone from Redis) just goes home: its antiforgery token was
-    /// issued to the user and would fail now. A signed-in request still has its token checked.
+    /// issued to the user and would fail now. A signed-in request still has its token checked; a token that fails
+    /// (for example from a tab opened before another user signed in) goes to the confirm page, which has a fresh token,
+    /// and the session is kept.
     /// </summary>
     [HttpPost("/logout")]
     [IgnoreAntiforgeryToken]
@@ -49,7 +51,7 @@ public sealed class AccountController : Controller
         }
         catch (AntiforgeryValidationException)
         {
-            return BadRequest();
+            return LocalRedirect("/logout");
         }
 
         return SignOut(new AuthenticationProperties { RedirectUri = "/" }, SessionDefaults.Scheme, User.GetCurrentUser().Idp);

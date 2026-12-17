@@ -7,7 +7,7 @@ using StackExchange.Redis;
 
 namespace SessionPoc.Tests;
 
-/// <summary>The OIDC callback with a fake IdP: the real handler, code redemption and token validation, then our TokenValidated step.</summary>
+/// <summary>The OIDC callback with a fake IdP: the real handler, code redemption and token validation, then our TokenValidated and TicketReceived steps.</summary>
 [Collection(InfraCollection.Name)]
 public sealed class OidcLoginTests(InfraFixture infra) : IAsyncLifetime
 {
@@ -84,5 +84,24 @@ public sealed class OidcLoginTests(InfraFixture infra) : IAsyncLifetime
         Assert.NotEqual(annaKey, carlKey);
         Assert.Null(await StoredTicketAsync(annaKey));
         Assert.Equal("customers:carl", (await StoredTicketAsync(carlKey))!.Principal.FindFirst("sub")!.Value);
+    }
+
+    [Fact]
+    public async Task Login_that_fails_after_the_id_token_is_accepted_keeps_the_live_session()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        using var client = legacy.CreateHttpsClient();
+        // One tab starts a login; meanwhile another tab is signed in.
+        var carlTab = await legacy.StartLoginAsync(client, "customers");
+        var annaKey = legacy.SessionKeyOf(await legacy.SignInAsync());
+        legacy.Idp.SendWrongAtHash = true;
+
+        var response = await legacy.FinishLoginAsync(client, carlTab, "carl", "Carl Lund");
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/?error=signin", response.Headers.Location!.OriginalString);
+        Assert.NotNull(legacy.AuthCookie);
+        Assert.Equal(annaKey, legacy.SessionKeyOf(legacy.AuthCookie));
+        Assert.Equal("staff:anna", (await StoredTicketAsync(annaKey))?.Principal.FindFirst("sub")?.Value);
     }
 }

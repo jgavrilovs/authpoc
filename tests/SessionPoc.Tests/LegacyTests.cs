@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Npgsql;
+using SessionPoc.Legacy.Controllers;
 using SessionPoc.Session;
 using SessionPoc.Tests.Support;
 using StackExchange.Redis;
@@ -226,6 +227,24 @@ public sealed partial class LegacyTests(InfraFixture infra)
     }
 
     [Fact]
+    public async Task Suggestion_of_200_characters_with_a_line_break_is_saved()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+        // A browser counts the line break as one character for maxlength, but submits it as CRLF.
+        var tag = Guid.NewGuid().ToString("N");
+        var firstLine = tag + new string('x', 99 - tag.Length);
+        var typed = firstLine + "\n" + new string('y', 100);
+        Assert.Equal(CompaniesController.MaxSuggestionLength, typed.Length);
+
+        var response = await PostFormAsync(client, "/companies", "/suggestions", new() { ["body"] = typed.Replace("\n", "\r\n") });
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(1, await CountSuggestionsAsync(typed));
+    }
+
+    [Fact]
     public async Task Suggestion_without_antiforgery_token_is_rejected()
     {
         await using var legacy = new LegacyFactory(infra);
@@ -282,21 +301,44 @@ public sealed partial class LegacyTests(InfraFixture infra)
     }
 
     [Fact]
-    public async Task Logout_with_a_bad_antiforgery_token_is_rejected_and_keeps_the_session()
+    public async Task Logout_with_a_bad_antiforgery_token_goes_to_the_confirm_page_and_keeps_the_session()
     {
         await using var legacy = new LegacyFactory(infra);
         var key = legacy.SessionKeyOf(await legacy.SignInAsync());
         using var client = legacy.CreateHttpsClient();
         await client.GetAsync("/logout", Ct);
 
+        // A stale tab: its token belongs to the previous user (or is otherwise invalid).
         var response = await client.PostAsync("/logout", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = "not-a-token",
         }), Ct);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/logout", response.Headers.Location!.OriginalString);
         await using var redis = await ConnectionMultiplexer.ConnectAsync(infra.RedisConnectionString);
         Assert.True(await redis.GetDatabase().KeyExistsAsync(SessionDefaults.TicketKeyPrefix + key));
+        var confirm = await client.GetAsync("/logout", Ct);
+        Assert.Equal(HttpStatusCode.OK, confirm.StatusCode);
+        Assert.Matches(AntiforgeryField(), await HtmlAsync(confirm));
+    }
+
+    [Theory]
+    [InlineData("/signout-staff")]
+    [InlineData("/signout-customers")]
+    [InlineData("/signout-oidc")]
+    public async Task Cross_site_get_to_a_remote_signout_path_keeps_the_session(string path)
+    {
+        await using var legacy = new LegacyFactory(infra);
+        var key = legacy.SessionKeyOf(await legacy.SignInAsync());
+        using var client = legacy.CreateHttpsClient();
+
+        await client.GetAsync(path, Ct);
+
+        await using var redis = await ConnectionMultiplexer.ConnectAsync(infra.RedisConnectionString);
+        Assert.True(await redis.GetDatabase().KeyExistsAsync(SessionDefaults.TicketKeyPrefix + key));
+        Assert.NotNull(legacy.AuthCookie);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/companies", Ct)).StatusCode);
     }
 
     [Fact]

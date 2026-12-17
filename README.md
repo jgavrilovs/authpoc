@@ -51,6 +51,14 @@ Open https://localhost:7443.
 | `anna` | Staff | `dev-only-password` |
 | `carl` | Customer | `dev-only-password` |
 
+The services from `docker compose`, reachable from this machine only:
+
+| Service | Address | Login |
+| --- | --- | --- |
+| Keycloak admin console | http://localhost:8080 | `admin` / `dev-only-password` |
+| PostgreSQL | `127.0.0.1:5432` | database `portal`, user `portal` / `dev-only-password` |
+| Redis | `127.0.0.1:6379` | no password |
+
 All credentials in this repo are local, dev-only values.
 
 ## What to try in Stage 1

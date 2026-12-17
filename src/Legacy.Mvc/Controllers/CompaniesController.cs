@@ -14,16 +14,22 @@ public sealed record CompaniesPage(
     string? SuggestionError = null,
     bool SuggestionSent = false);
 
-// Signed out: the cookie handler redirects to the sign-in choice. Signed in with a portfolio that is not the user's own
-// (OwnPortfolio policy): 403 with a normal page, checked here because an authorization failure has no view to render.
+// Signed out: the cookie handler redirects to the sign-in choice. Signed in with a portfolio that is not the user's own:
+// 403 with a normal page. Every action runs the OwnPortfolio policy itself (ForbiddenPageAsync) instead of using it as
+// an [Authorize] attribute, because an authorization failure has no view to render.
 [Authorize]
 public sealed class CompaniesController(CompanyCatalog catalog, IAuthorizationService authorization) : Controller
 {
     public const int MaxSuggestionLength = 200;
 
     [HttpGet("/companies")]
-    public async Task<IActionResult> Index(string? q, bool sent = false) =>
-        await ForbiddenPageAsync() ?? await PageAsync(q, sent: sent);
+    public async Task<IActionResult> Index(string? q, bool sent = false)
+    {
+        if (await ForbiddenPageAsync() is { } forbidden)
+            return forbidden;
+
+        return await PageAsync(q, sent: sent);
+    }
 
     [HttpPost("/suggestions")]
     public async Task<IActionResult> Suggest(string? body)
@@ -31,7 +37,8 @@ public sealed class CompaniesController(CompanyCatalog catalog, IAuthorizationSe
         if (await ForbiddenPageAsync() is { } forbidden)
             return forbidden;
 
-        body = body?.Trim();
+        // The browser's maxlength counts a line break as one character, but the form sends it as CRLF.
+        body = body?.Replace("\r\n", "\n").Trim();
         if (string.IsNullOrEmpty(body))
             return await PageAsync(null, body, "Write a suggestion before sending it.");
         if (body.Length > MaxSuggestionLength)

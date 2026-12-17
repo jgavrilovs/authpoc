@@ -38,9 +38,12 @@ public static class OidcLogins
                 // Paths registered in the realm's client; one set per scheme so the two handlers never share one.
                 options.CallbackPath = $"/signin-{scheme}";
                 options.SignedOutCallbackPath = $"/signout-callback-{scheme}";
-                options.RemoteSignOutPath = $"/signout-{scheme}";
+                // No remote (front-channel) sign-out: the handler would end the session on any GET to that path,
+                // because the ticket holds no sid or iss to check. Empty turns it off; the default is /signout-oidc.
+                options.RemoteSignOutPath = PathString.Empty;
 
-                options.Events.OnTokenValidated = SignInAsPortalUserAsync;
+                options.Events.OnTokenValidated = ReplaceWithPortalUserAsync;
+                options.Events.OnTicketReceived = EndLiveSessionAsync;
                 options.Events.OnRemoteFailure = context =>
                 {
                     context.Response.Redirect("/?error=signin");
@@ -60,7 +63,7 @@ public static class OidcLogins
     }
 
     /// <summary>Replaces Keycloak's principal with the portal user: first portfolio by id, mode Simple.</summary>
-    private static async Task SignInAsPortalUserAsync(TokenValidatedContext context)
+    private static async Task ReplaceWithPortalUserAsync(TokenValidatedContext context)
     {
         var idToken = context.Principal!;
         var username = idToken.FindFirstValue("preferred_username")
@@ -77,14 +80,21 @@ public static class OidcLogins
             return;
         }
 
-        // Another tab may have finished a login since this one started. Signing in now would renew that live
-        // session's key with this user's ticket, so end it first: sign-out removes the old key from Redis and clears
-        // the handler's key, so the sign-in that follows stores a new one. The response then carries the deleting
-        // Set-Cookie before the new one, and the browser keeps the last (CookieAuthenticationHandler, release/11.0).
-        if ((await context.HttpContext.AuthenticateAsync(SessionDefaults.Scheme)).Succeeded)
-            await context.HttpContext.SignOutAsync(SessionDefaults.Scheme);
-
         var user = new CurrentUser(userId, idToken.FindFirstValue("name") ?? username, context.Scheme.Name, portfolio.Id, UserMode.Simple);
         context.Principal = user.ToPrincipal();
+    }
+
+    /// <summary>
+    /// Runs once the login has fully succeeded, just before the sign-in (RemoteAuthenticationHandler, release/11.0),
+    /// so a login that fails at any step keeps the session that is already live.
+    /// Another tab may have finished a login since this one started. Signing in now would renew that live session's
+    /// key with this user's ticket, so end it first: sign-out removes the old key from Redis and clears the handler's
+    /// key, so the sign-in that follows stores a new one. The response then carries the deleting Set-Cookie before the
+    /// new one, and the browser keeps the last (CookieAuthenticationHandler, release/11.0).
+    /// </summary>
+    private static async Task EndLiveSessionAsync(TicketReceivedContext context)
+    {
+        if ((await context.HttpContext.AuthenticateAsync(SessionDefaults.Scheme)).Succeeded)
+            await context.HttpContext.SignOutAsync(SessionDefaults.Scheme);
     }
 }

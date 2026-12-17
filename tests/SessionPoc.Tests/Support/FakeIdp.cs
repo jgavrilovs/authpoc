@@ -24,6 +24,9 @@ public sealed class FakeIdp : HttpMessageHandler
     /// <summary>Who the next token response is for, and the nonce from that login's authorize redirect.</summary>
     public (string Username, string Name, string Nonce)? NextUser { get; set; }
 
+    /// <summary>Sends an at_hash that does not match the access token: the id token is accepted, then the token response fails.</summary>
+    public bool SendWrongAtHash { get; set; }
+
     public OpenIdConnectConfiguration CreateConfiguration()
     {
         var configuration = new OpenIdConnectConfiguration
@@ -56,7 +59,7 @@ public sealed class FakeIdp : HttpMessageHandler
                 ["name"] = user.Name,
                 ["nonce"] = user.Nonce,
                 // at_hash: left half of SHA-256 of the access token, base64url (OIDC Core 3.1.3.6).
-                ["at_hash"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(accessToken))[..16]),
+                ["at_hash"] = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(SendWrongAtHash ? "other" : accessToken))[..16]),
             },
         });
         var body = JsonSerializer.Serialize(new { access_token = accessToken, token_type = "Bearer", expires_in = 300, id_token = idToken });

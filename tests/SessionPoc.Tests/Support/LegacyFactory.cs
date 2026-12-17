@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SessionPoc.Legacy.Controllers;
@@ -21,9 +22,9 @@ namespace SessionPoc.Tests.Support;
 /// Legacy.Mvc in memory, on the infra containers, with no Keycloak: both OIDC schemes talk to <see cref="Idp"/>
 /// at https://idp.test (see <see cref="StartLoginAsync"/>). Adds POST /_test/signin, which signs in staff:anna
 /// (portfolio 1 unless ?portfolio= says otherwise, mode Simple). Clients share one cookie jar, <see cref="Cookies"/>.
-/// Pass apiAddress to point the /api proxy at a running Portal.Api.
+/// Pass apiAddress to point the /api proxy at a running Portal.Api, and webRoot to serve static files from another folder.
 /// </summary>
-public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null, string? apiAddress = null)
+public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null, string? apiAddress = null, string? webRoot = null)
     : WebApplicationFactory<HomeController>
 {
     public static readonly Uri Origin = new("https://localhost");
@@ -46,6 +47,10 @@ public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null,
             if (time is not null)
                 services.Replace(ServiceDescriptor.Singleton(time));
             services.AddTransient<IStartupFilter, TestSignIn>();
+            // Static files and the SPA fallback both read StaticFileOptions from DI. (UseWebRoot is not enough: in
+            // Development the static web assets manifest still serves the project's own wwwroot.)
+            if (webRoot is not null)
+                services.PostConfigure<StaticFileOptions>(options => options.FileProvider = new PhysicalFileProvider(webRoot));
             // Configure runs before the handler's PostConfigure, which then wraps this in a static configuration manager
             // and keeps this backchannel.
             services.ConfigureAll<OpenIdConnectOptions>(options =>
