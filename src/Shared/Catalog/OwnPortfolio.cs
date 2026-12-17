@@ -6,10 +6,12 @@ using SessionPoc.Session;
 namespace SessionPoc.Catalog;
 
 /// <summary>
-/// The one check that the portfolio in the user's claims is still one of the user's own. Used as the authorization
-/// policy <see cref="PolicyName"/> by every endpoint that shows portfolio data, in both apps. Signed out: challenge.
-/// Signed in with a portfolio that is not (or no longer) the user's: forbid. On success the portfolio is kept
-/// for the request; read it with <see cref="Get"/>.
+/// The one check that the portfolio in the user's claims is still one of the user's own, as the authorization policy
+/// <see cref="PolicyName"/>. Every endpoint that shows portfolio data runs it: Portal.Api with
+/// [Authorize(Policy = OwnPortfolio.PolicyName)], Legacy.Mvc by calling IAuthorizationService.AuthorizeAsync with the
+/// HttpContext as the resource, so it can render its own 403 page. The policy fails when the user is signed out (the
+/// attribute then challenges) or the portfolio is not (or no longer) the user's (the attribute then forbids). On success
+/// the portfolio is kept for the request; read it with <see cref="Get"/>.
 /// </summary>
 public sealed class OwnPortfolio : IAuthorizationRequirement
 {
@@ -17,13 +19,15 @@ public sealed class OwnPortfolio : IAuthorizationRequirement
 
     public static Portfolio Get(HttpContext context) =>
         context.Items[typeof(OwnPortfolio)] as Portfolio
-        ?? throw new InvalidOperationException($"The endpoint has no [Authorize(Policy = OwnPortfolio.PolicyName)].");
+        ?? throw new InvalidOperationException(
+            $"The {PolicyName} policy has not succeeded for this request. Apply it with [Authorize(Policy = OwnPortfolio.PolicyName)] " +
+            "or run it with IAuthorizationService.AuthorizeAsync, passing the HttpContext as the resource.");
 
     private sealed class Handler(CompanyCatalog catalog) : AuthorizationHandler<OwnPortfolio>
     {
         protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, OwnPortfolio requirement)
         {
-            // Endpoint routing passes the HttpContext as the resource.
+            // The resource is the HttpContext: endpoint routing passes it for the attribute, Legacy.Mvc passes it itself.
             if (context.Resource is not HttpContext http || context.User.Identity?.IsAuthenticated != true)
                 return;
 

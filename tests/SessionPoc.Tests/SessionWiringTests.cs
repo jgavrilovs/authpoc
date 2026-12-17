@@ -50,6 +50,16 @@ public sealed class SessionWiringTests(InfraFixture infra)
         Assert.Equal(TimeSpan.FromMinutes(30), options.ExpireTimeSpan);
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void Writable_ticket_store_is_injectable_only_in_the_writing_app(bool readOnly, bool injectable)
+    {
+        using var sp = Build(readOnly);
+
+        Assert.Equal(injectable, sp.GetService<RedisTicketStore>() is not null);
+    }
+
     [Fact]
     public void Cookie_handler_uses_the_time_provider_from_di()
     {

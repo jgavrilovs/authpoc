@@ -94,6 +94,29 @@ public sealed class TicketStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Renew_rejects_ticket_without_expiry()
+    {
+        var ticket = NewTicket(TimeSpan.FromMinutes(30));
+        var key = await _store.StoreAsync(ticket);
+        ticket.Properties.ExpiresUtc = null;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _store.RenewAsync(key, ticket));
+    }
+
+    [Fact]
+    public async Task Renew_of_an_expired_ticket_is_skipped()
+    {
+        var ticket = NewTicket(TimeSpan.FromMinutes(30));
+        var key = await _store.StoreAsync(ticket);
+        var expired = NewTicket(TimeSpan.FromMinutes(-1));
+        expired.Principal.AddIdentity(new ClaimsIdentity([new Claim("changed", "yes")]));
+
+        await _store.RenewAsync(key, expired);
+
+        Assert.Null((await _store.RetrieveAsync(key))!.Principal.FindFirstValue("changed"));
+    }
+
+    [Fact]
     public async Task Renew_after_remove_does_not_recreate_session()
     {
         var ticket = NewTicket(TimeSpan.FromMinutes(30));

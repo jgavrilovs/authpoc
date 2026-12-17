@@ -24,7 +24,9 @@ public static class SessionServiceCollectionExtensions
         services.AddSingleton<IConnectionMultiplexer>(_ =>
             ConnectionMultiplexer.Connect(config.GetConnectionString("Redis")
                 ?? throw new InvalidOperationException("ConnectionStrings:Redis is not set.")));
-        services.AddSingleton<RedisTicketStore>();
+        // Portal.Api gets no writable store at all, so nothing there can inject one.
+        if (!readOnly)
+            services.AddSingleton<RedisTicketStore>();
 
         var dataProtection = services.AddDataProtection().SetApplicationName(SessionDefaults.ApplicationName);
         // Portal.Api must never create keys: with an empty ring it would cache a ring that lacks Legacy.Mvc's key.
@@ -45,11 +47,13 @@ public static class SessionServiceCollectionExtensions
             options.SlidingExpiration = !readOnly;
         });
 
-        services.AddOptions<CookieAuthenticationOptions>(SessionDefaults.Scheme).Configure<RedisTicketStore>((options, store) =>
-        {
-            options.SessionStore = readOnly ? new ReadOnlyTicketStore(store) : store;
-            options.ExpireTimeSpan = config.GetValue("Session:Lifetime", TimeSpan.FromMinutes(30));
-        });
+        var cookieOptions = services.AddOptions<CookieAuthenticationOptions>(SessionDefaults.Scheme)
+            .Configure(options => options.ExpireTimeSpan = config.GetValue("Session:Lifetime", TimeSpan.FromMinutes(30)));
+        if (readOnly)
+            cookieOptions.Configure<IConnectionMultiplexer, TimeProvider>((options, redis, time) =>
+                options.SessionStore = new ReadOnlyTicketStore(new RedisTicketStore(redis, time)));
+        else
+            cookieOptions.Configure<RedisTicketStore>((options, store) => options.SessionStore = store);
 
         return services;
     }
