@@ -5,11 +5,13 @@ type Results = { query: string; companies: Company[] };
 
 const utcTime = (iso: string) => new Date(iso).toISOString().slice(11, 19) + " UTC";
 
+type Failure = { error: ApiError; query: string };
+
 function Notice({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
   if (error.kind === "forbidden")
     return (
       <p className="notice" data-tone="error" role="alert">
-        This portfolio is no longer yours, so its companies cannot be shown. Log out and sign in again.
+        This portfolio is no longer yours, so its companies cannot be shown. <a href="/logout">Log out</a> and sign in again.
       </p>
     );
   return (
@@ -22,7 +24,7 @@ function Notice({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [results, setResults] = useState<Results | null>(null);
-  const [error, setError] = useState<ApiError | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [text, setText] = useState("");
   const latest = useRef(0);
 
@@ -30,15 +32,17 @@ export function App() {
   const run = useCallback(async (q: string) => {
     const id = ++latest.current;
     try {
-      const [found, current] = await Promise.all([searchCompanies(q), getMe()]);
+      const found = await searchCompanies(q);
       if (id !== latest.current) return;
-      // The session strip is refreshed with every search, so it shows the renewal the search caused.
+      // Fetched after the search has answered, not in parallel: only then does /api/me see the renewal the search caused.
+      const current = await getMe();
+      if (id !== latest.current) return;
       setMe(current);
       setResults({ query: q, companies: found });
       setError(null);
     } catch (e) {
       if (id !== latest.current) return;
-      setError(e instanceof ApiError ? e : new ApiError("failed"));
+      setError({ error: e instanceof ApiError ? e : new ApiError("failed"), query: q });
     }
   }, []);
 
@@ -88,9 +92,9 @@ export function App() {
           </>
         )}
 
-        {error && <Notice error={error} onRetry={() => search(results?.query ?? "")} />}
+        {error && <Notice error={error.error} onRetry={() => void run(error.query)} />}
 
-        {results && me && (results.companies.length === 0 ? (
+        {!error && results && me && (results.companies.length === 0 ? (
           <p className="notice">
             No company in {portfolio} has “{results.query}” in its name.{" "}
             <a href="/app/" onClick={(e) => { e.preventDefault(); search(""); }}>Show all</a>
