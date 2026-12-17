@@ -6,7 +6,11 @@ public enum UserMode { Simple, Advanced }
 
 public static class PortalClaims
 {
-    public const string UserId = "uid";
+    /// <summary>
+    /// "sub", because antiforgery ties its tokens to the user by a "sub" (or NameIdentifier) claim and otherwise
+    /// hashes every claim, which would void open forms in other tabs whenever portfolio or mode changes.
+    /// </summary>
+    public const string UserId = "sub";
     public const string Name = "name";
     public const string Idp = "idp";
     public const string PortfolioId = "portfolio_id";

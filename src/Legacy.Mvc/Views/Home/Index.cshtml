@@ -1,0 +1,25 @@
+@model SignInPage
+@{
+    ViewData["Title"] = "Sign in";
+    var returnUrl = Model.ReturnUrl is null ? "" : "?returnUrl=" + Uri.EscapeDataString(Model.ReturnUrl);
+}
+<section class="signin">
+    <h1>Sign in to Portfolio Desk</h1>
+    <p class="lede">Pick the account you use. Both open the same desk.</p>
+
+    @if (Model.Error is not null)
+    {
+        <p class="notice" data-tone="error" role="alert">@Model.Error</p>
+    }
+
+    <div class="choices">
+        <a class="choice" href="/login/staff@(returnUrl)">
+            <strong>Staff</strong>
+            <span>Your company account.</span>
+        </a>
+        <a class="choice" href="/login/customers@(returnUrl)">
+            <strong>Customer</strong>
+            <span>The account we set up for you.</span>
+        </a>
+    </div>
+</section>

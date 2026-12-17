@@ -1,0 +1,11 @@
+@{
+    ViewData["Title"] = "Log out";
+}
+<section class="confirm">
+    <h1>Log out of Portfolio Desk?</h1>
+    <p class="lede">This ends your session here and at your sign-in provider, which may ask you to confirm once more.</p>
+    <form method="post" action="/logout" asp-antiforgery="true">
+        <button class="button">Log out</button>
+        <a class="button" data-variant="quiet" href="/companies">Stay signed in</a>
+    </form>
+</section>

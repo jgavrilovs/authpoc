@@ -1,0 +1,22 @@
+@using Microsoft.AspNetCore.Authentication
+@{
+    // The cookie handler caches its result per request, so this does not read Redis a second time.
+    var auth = await Context.AuthenticateAsync();
+    var session = auth.Succeeded ? SessionInfo.From(auth.Properties!) : null;
+}
+@if (session is not null)
+{
+    <footer class="session-strip" aria-label="Session">
+        <p class="session-strip-key">Session <code>@session.KeyPrefix…</code></p>
+        <dl>
+            <div>
+                <dt>Renewed at</dt>
+                <dd><time datetime="@session.RenewedAt.ToString("O")">@session.RenewedAt.ToString("HH:mm:ss") UTC</time></dd>
+            </div>
+            <div>
+                <dt>Expires at</dt>
+                <dd><time datetime="@session.ExpiresAt.ToString("O")">@session.ExpiresAt.ToString("HH:mm:ss") UTC</time></dd>
+            </div>
+        </dl>
+    </footer>
+}

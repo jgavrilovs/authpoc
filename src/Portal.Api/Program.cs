@@ -7,8 +7,9 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddPortalSession(builder.Configuration, readOnly: true);
 builder.Services.AddCatalog(builder.Configuration);
-// The cookie handler's default for an API call is 401 *plus* a Location header to the login page.
-// An API has no login page, so answer with the bare status.
+// For endpoints carrying IDisableCookieRedirectMetadata, which [ApiController] adds, the cookie handler's default
+// events answer 401 or 403 but still set a Location header to the login or access-denied page
+// (CookieAuthenticationEvents, release/11.0). An API has no such pages, so answer with the bare status.
 builder.Services.Configure<CookieAuthenticationOptions>(SessionDefaults.Scheme, options =>
 {
     options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; };

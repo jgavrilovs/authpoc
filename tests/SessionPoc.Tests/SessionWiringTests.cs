@@ -111,4 +111,14 @@ public sealed class SessionWiringTests(InfraFixture infra)
         Assert.NotNull(ticket);
         Assert.Equal("alice", ticket.Principal.FindFirstValue("sub"));
     }
+
+    [Fact]
+    public void Session_info_without_session_key_says_so()
+    {
+        var properties = new AuthenticationProperties { IssuedUtc = DateTimeOffset.UtcNow, ExpiresUtc = DateTimeOffset.UtcNow };
+
+        var error = Assert.Throws<InvalidOperationException>(() => SessionInfo.From(properties));
+
+        Assert.Contains(SessionDefaults.SessionKeyItem, error.Message);
+    }
 }

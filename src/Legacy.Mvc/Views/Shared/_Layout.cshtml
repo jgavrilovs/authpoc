@@ -1,0 +1,39 @@
+@{
+    var user = User.Identity?.IsAuthenticated == true ? User.GetCurrentUser() : null;
+    string? Current(string path) => Context.Request.Path.StartsWithSegments(path) ? "page" : null;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>@ViewData["Title"] | Portfolio Desk</title>
+    <link rel="stylesheet" href="/css/site.css" asp-append-version="true">
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="/">Portfolio Desk</a>
+        <span class="badge">Legacy</span>
+        @if (user is not null)
+        {
+            <nav class="topbar-nav" aria-label="Main">
+                <a href="/companies" aria-current="@Current("/companies")">Companies</a>
+                <a href="/app/">Explorer</a>
+            </nav>
+            <div class="topbar-user">
+                <span>@user.Name <span class="muted">@(user.Idp == "staff" ? "staff" : "customer")</span></span>
+                <form method="post" action="/logout" asp-antiforgery="true">
+                    <button class="button" data-variant="quiet">Log out</button>
+                </form>
+            </div>
+        }
+    </header>
+
+    <main class="page">
+        @RenderBody()
+    </main>
+
+    <partial name="_SessionStrip" />
+</body>
+</html>

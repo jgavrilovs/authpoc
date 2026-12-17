@@ -3,7 +3,7 @@ using SessionPoc.Tests.Support;
 
 namespace SessionPoc.Tests;
 
-// Signed-in cases live in the Legacy.Mvc tests, where a real cookie exists.
+// Signed-in cases are in SharedSessionTests, where Legacy.Mvc issues a real cookie.
 [Collection(InfraCollection.Name)]
 public sealed class PortalApiTests(InfraFixture infra)
 {

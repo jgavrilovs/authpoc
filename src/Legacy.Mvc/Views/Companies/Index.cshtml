@@ -1,0 +1,68 @@
+@model CompaniesPage
+@{
+    ViewData["Title"] = "Companies";
+    var searched = !string.IsNullOrEmpty(Model.Query);
+}
+<div class="page-head">
+    <h1>Companies</h1>
+    <ul class="pills" aria-label="Current view">
+        <li class="pill"><span class="muted">Portfolio</span> @Model.Portfolio.Name</li>
+        <li class="pill"><span class="muted">Mode</span> @Model.User.Mode</li>
+    </ul>
+</div>
+
+<form class="search" method="get" action="/companies" role="search">
+    <label for="q">Search by name</label>
+    <input id="q" name="q" type="search" value="@Model.Query" autocomplete="off">
+    <button class="button">Search</button>
+</form>
+
+@if (Model.Companies.Count == 0)
+{
+    <p class="notice">No company in @Model.Portfolio.Name has “@Model.Query” in its name. <a href="/companies">Show all</a></p>
+}
+else
+{
+    <table class="results">
+        <caption>
+            @Model.Companies.Count @(Model.Companies.Count == 1 ? "company" : "companies")
+            @(searched ? $"matching “{Model.Query}”" : $"in {Model.Portfolio.Name}")
+            @if (searched)
+            {
+                <a href="/companies">Show all</a>
+            }
+        </caption>
+        <thead>
+            <tr><th scope="col">Name</th><th scope="col">Sector</th><th scope="col">Country</th></tr>
+        </thead>
+        <tbody>
+            @foreach (var company in Model.Companies)
+            {
+                <tr><td>@company.Name</td><td>@company.Sector</td><td>@company.Country</td></tr>
+            }
+        </tbody>
+    </table>
+}
+
+<section class="suggest" aria-labelledby="suggest-title">
+    <h2 id="suggest-title">Suggest a change</h2>
+    <p class="muted">Something missing or wrong in this portfolio? Tell the desk team.</p>
+
+    @if (Model.SuggestionSent)
+    {
+        <p class="notice" data-tone="ok" role="status">Thanks, your suggestion was sent.</p>
+    }
+    @if (Model.SuggestionError is not null)
+    {
+        <p class="notice" data-tone="error" role="alert">@Model.SuggestionError</p>
+    }
+
+    <form method="post" action="/suggestions" asp-antiforgery="true">
+        <label for="body">Your suggestion</label>
+        <textarea id="body" name="body" rows="3" maxlength="@CompaniesController.MaxSuggestionLength" required>@Model.Suggestion</textarea>
+        <div class="form-foot">
+            <span class="muted">Up to @CompaniesController.MaxSuggestionLength characters.</span>
+            <button class="button">Send suggestion</button>
+        </div>
+    </form>
+</section>

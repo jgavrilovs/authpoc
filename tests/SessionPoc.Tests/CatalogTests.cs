@@ -55,9 +55,12 @@ public sealed class CatalogTests(InfraFixture infra) : IAsyncLifetime
     [Fact]
     public async Task Suggestion_is_saved()
     {
-        await Catalog.AddSuggestionAsync("staff:anna", "Add Saab");
+        var body = $"Add Saab ({Guid.NewGuid()})";
 
-        await using var cmd = _db.CreateCommand("select count(*) from suggestions where user_id = 'staff:anna' and body = 'Add Saab'");
-        Assert.True((long)(await cmd.ExecuteScalarAsync(TestContext.Current.CancellationToken))! >= 1);
+        await Catalog.AddSuggestionAsync("staff:anna", body);
+
+        await using var cmd = _db.CreateCommand("select count(*) from suggestions where user_id = 'staff:anna' and body = @body");
+        cmd.Parameters.AddWithValue("body", body);
+        Assert.Equal(1L, (long)(await cmd.ExecuteScalarAsync(TestContext.Current.CancellationToken))!);
     }
 }

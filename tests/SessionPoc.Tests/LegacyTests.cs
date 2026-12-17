@@ -1,0 +1,272 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using System.Web;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using SessionPoc.Session;
+using SessionPoc.Tests.Support;
+using StackExchange.Redis;
+
+namespace SessionPoc.Tests;
+
+[Collection(InfraCollection.Name)]
+public sealed partial class LegacyTests(InfraFixture infra)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static Task<string> HtmlAsync(HttpResponseMessage response) => response.Content.ReadAsStringAsync(Ct);
+
+    [GeneratedRegex("""name="__RequestVerificationToken" type="hidden" value="([^"]+)" """)]
+    private static partial Regex AntiforgeryField();
+
+    private static async Task<HttpResponseMessage> PostFormAsync(HttpClient client, string pageUrl, string url, Dictionary<string, string> fields)
+    {
+        var page = await HtmlAsync(await client.GetAsync(pageUrl, Ct));
+        fields["__RequestVerificationToken"] = AntiforgeryField().Match(page).Groups[1].Value;
+        return await client.PostAsync(url, new FormUrlEncodedContent(fields), Ct);
+    }
+
+    private async Task<long> CountSuggestionsAsync(string? body = null)
+    {
+        await using var db = NpgsqlDataSource.Create(infra.PostgresConnectionString);
+        await using var cmd = db.CreateCommand("select count(*) from suggestions where @body::text is null or body = @body");
+        cmd.Parameters.AddWithValue("body", (object?)body ?? DBNull.Value);
+        return (long)(await cmd.ExecuteScalarAsync(Ct))!;
+    }
+
+    private static string StateRedirectUri(LegacyFactory legacy, Uri authorizeUrl)
+    {
+        var state = HttpUtility.ParseQueryString(authorizeUrl.Query)["state"];
+        var options = legacy.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get("staff");
+        return options.StateDataFormat.Unprotect(state)!.RedirectUri!;
+    }
+
+    [Fact]
+    public async Task Companies_page_shows_user_portfolio_mode_and_search()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+
+        var response = await client.GetAsync("/companies", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await HtmlAsync(response);
+        Assert.Contains("Anna Berg", html);
+        Assert.Contains("Retail", html);
+        Assert.Contains("Simple", html);
+        Assert.Contains("""name="q" """.Trim(), html);
+        Assert.Contains("IKEA", html);
+        Assert.Contains("Zalando", html);
+    }
+
+    [Fact]
+    public async Task Search_filters_results()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+
+        var html = await HtmlAsync(await client.GetAsync("/companies?q=ik", Ct));
+
+        Assert.Contains("IKEA", html);
+        Assert.DoesNotContain("Zalando", html);
+    }
+
+    [Fact]
+    public async Task Signed_out_companies_goes_to_sign_in_choice_keeping_return_url()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        using var client = legacy.CreateHttpsClient();
+
+        var response = await client.GetAsync("/companies?q=ik", Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/", response.Headers.Location!.AbsolutePath);
+        Assert.Equal("/companies?q=ik", HttpUtility.ParseQueryString(response.Headers.Location.Query)["returnUrl"]);
+    }
+
+    [Fact]
+    public async Task Sign_in_choice_passes_return_url_to_both_logins()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        using var client = legacy.CreateHttpsClient();
+
+        var html = await HtmlAsync(await client.GetAsync("/?returnUrl=%2Fcompanies%3Fq%3Dik", Ct));
+
+        Assert.Contains("href=\"/login/staff?returnUrl=%2Fcompanies%3Fq%3Dik\"", html);
+        Assert.Contains("href=\"/login/customers?returnUrl=%2Fcompanies%3Fq%3Dik\"", html);
+    }
+
+    [Fact]
+    public async Task Signed_in_sign_in_choice_goes_to_companies()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+
+        var response = await client.GetAsync("/", Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/companies", response.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task Unknown_idp_is_404()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        using var client = legacy.CreateHttpsClient();
+
+        var response = await client.GetAsync("/login/google", Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_redirects_to_the_idp_with_the_local_return_url()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        using var client = legacy.CreateHttpsClient();
+
+        var response = await client.GetAsync("/login/staff?returnUrl=%2Fcompanies%3Fq%3Dik", Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var location = response.Headers.Location!;
+        Assert.Equal(LegacyFactory.IdpOrigin + "/auth", location.GetLeftPart(UriPartial.Path));
+        var query = HttpUtility.ParseQueryString(location.Query);
+        Assert.Equal("code", query["response_type"]);
+        Assert.Equal("S256", query["code_challenge_method"]);
+        Assert.Equal("https://localhost/signin-staff", query["redirect_uri"]);
+        Assert.Equal("/companies?q=ik", StateRedirectUri(legacy, location));
+    }
+
+    [Theory]
+    [InlineData("https://evil.test/")]
+    [InlineData("//evil.test/")]
+    [InlineData("/\\evil.test/")]
+    public async Task External_return_url_is_ignored(string returnUrl)
+    {
+        await using var legacy = new LegacyFactory(infra);
+        using var client = legacy.CreateHttpsClient();
+        var url = "/login/staff?returnUrl=" + Uri.EscapeDataString(returnUrl);
+
+        var signedOut = await client.GetAsync(url, Ct);
+        await legacy.SignInAsync();
+        var signedIn = await client.GetAsync(url, Ct);
+
+        Assert.Equal("/companies", StateRedirectUri(legacy, signedOut.Headers.Location!));
+        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        Assert.Equal("/companies", signedIn.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task Signed_in_login_does_not_start_a_second_login()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+
+        var response = await client.GetAsync("/login/customers?returnUrl=%2Fcompanies%3Fq%3Dik", Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/companies?q=ik", response.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task Failed_signin_shows_message()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        using var client = legacy.CreateHttpsClient();
+        var authorize = (await client.GetAsync("/login/staff", Ct)).Headers.Location!;
+        var state = HttpUtility.ParseQueryString(authorize.Query)["state"]!;
+
+        // What Keycloak sends back when the user cancels.
+        var callback = await client.GetAsync($"/signin-staff?error=access_denied&state={Uri.EscapeDataString(state)}", Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+        Assert.Equal("/?error=signin", callback.Headers.Location!.OriginalString);
+        var html = await HtmlAsync(await client.GetAsync("/?error=signin", Ct));
+        Assert.Contains("Sign-in did not complete. Please try again.", html);
+        Assert.Null(legacy.AuthCookie);
+    }
+
+    [Fact]
+    public async Task Suggestion_is_saved()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+        var body = $"Add Saab ({Guid.NewGuid()})";
+
+        var response = await PostFormAsync(client, "/companies", "/suggestions", new() { ["body"] = body });
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(1, await CountSuggestionsAsync(body));
+        var page = await HtmlAsync(await client.GetAsync(response.Headers.Location!.OriginalString, Ct));
+        Assert.Contains("Thanks, your suggestion was sent.", page);
+    }
+
+    [Theory]
+    [InlineData(0, "Write a suggestion before sending it.")]
+    [InlineData(201, "Keep the suggestion to 200 characters or fewer.")]
+    public async Task Invalid_suggestion_shows_message_and_saves_nothing(int length, string message)
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+        var before = await CountSuggestionsAsync();
+
+        var response = await PostFormAsync(client, "/companies", "/suggestions", new() { ["body"] = new string('x', length) });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(message, await HtmlAsync(response));
+        Assert.Equal(before, await CountSuggestionsAsync());
+    }
+
+    [Fact]
+    public async Task Suggestion_without_antiforgery_token_is_rejected()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+
+        var response = await client.PostAsync("/suggestions", new FormUrlEncodedContent(new Dictionary<string, string> { ["body"] = "x" }), Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_ends_the_session_and_goes_to_the_idp_with_client_id()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        var key = legacy.SessionKeyOf(await legacy.SignInAsync());
+        using var client = legacy.CreateHttpsClient();
+
+        var response = await PostFormAsync(client, "/logout", "/logout", []);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var location = response.Headers.Location!;
+        Assert.Equal(LegacyFactory.IdpOrigin + "/logout", location.GetLeftPart(UriPartial.Path));
+        var query = HttpUtility.ParseQueryString(location.Query);
+        Assert.Equal("portal", query["client_id"]);
+        Assert.Equal("https://localhost/signout-callback-staff", query["post_logout_redirect_uri"]);
+        Assert.Null(legacy.AuthCookie);
+        await using var redis = await ConnectionMultiplexer.ConnectAsync(infra.RedisConnectionString);
+        Assert.False(await redis.GetDatabase().KeyExistsAsync(SessionDefaults.TicketKeyPrefix + key));
+    }
+
+    [Fact]
+    public async Task Pages_link_the_shared_stylesheet()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        using var client = legacy.CreateHttpsClient();
+
+        var html = await HtmlAsync(await client.GetAsync("/", Ct));
+        var css = await client.GetAsync("/css/site.css", Ct);
+
+        Assert.Contains("href=\"/css/site.css", html);
+        Assert.Equal(HttpStatusCode.OK, css.StatusCode);
+    }
+}

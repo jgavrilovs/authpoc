@@ -1,0 +1,387 @@
+/*
+  Portfolio Desk: the one stylesheet for the legacy pages and the SPA (the SPA imports this file).
+  No framework, no web fonts, no external requests. Light and dark follow the system setting.
+
+  Shared classes (use these in both apps):
+    .topbar        Header row. Children: .brand (product name link), .badge, .topbar-nav (links; mark the
+                   current one with aria-current="page"), .topbar-user (name, idp, log out).
+    .badge         Small outlined tag naming the app: "Legacy" or "SPA".
+    .page          Main column. .page-head holds the h1 and the pills.
+    .pills / .pill Read-only values such as portfolio and mode. Put the label in a .muted span.
+    .search        Search form: label, input[type=search], .button.
+    .results       Results table (name, sector, country); the caption says what is shown.
+    .notice        Message line. data-tone="error" for problems, data-tone="ok" for confirmations.
+    .button        Primary button or link. data-variant="quiet" for a secondary one.
+    .session-strip Footer showing the session: .session-strip-key (the word "Session" and the key prefix
+                   in <code>), then a <dl> of renewed at / expires at.
+    .muted         Secondary text.
+  Legacy-only: .signin, .choices / .choice, .suggest, .form-foot, .confirm, .lede.
+*/
+
+:root {
+  color-scheme: light dark;
+
+  --bg: #edf1f3;
+  --surface: #fbfcfc;
+  --ink: #17232e;
+  --muted: #5b6874;
+  --line: #ccd6dd;
+  --accent: #1f5e55;
+  --accent-ink: #fbfcfc;
+  --accent-soft: #d7e7e2;
+  --error: #9b2f24;
+  --error-soft: #f6dfdb;
+
+  --font: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+  --radius: 6px;
+  --column: 60rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121a20;
+    --surface: #19232b;
+    --ink: #dce4ea;
+    --muted: #8d9ba7;
+    --line: #2b3943;
+    --accent: #86c5b5;
+    --accent-ink: #10201c;
+    --accent-soft: #1e3934;
+    --error: #f0a99e;
+    --error-soft: #3a1f1c;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 1rem/1.5 var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+h1, h2 { margin: 0; line-height: 1.2; letter-spacing: -0.01em; }
+h1 { font-size: 1.75rem; font-weight: 600; }
+h2 { font-size: 1.125rem; font-weight: 600; }
+p { margin: 0; }
+
+a { color: var(--accent); text-underline-offset: 0.2em; }
+a:hover { text-decoration-thickness: 2px; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.muted { color: var(--muted); }
+.lede { color: var(--muted); font-size: 1.0625rem; max-width: 36rem; }
+
+/* Header */
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  padding: 0.875rem max(1.25rem, calc((100% - var(--column)) / 2));
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ink);
+  font-weight: 650;
+  font-size: 1.0625rem;
+  text-decoration: none;
+}
+
+/* The mark: a desk seen from the side, two bars of unequal length. */
+.brand::before {
+  content: "";
+  width: 1.125rem;
+  height: 0.75rem;
+  background:
+    linear-gradient(var(--accent), var(--accent)) top left / 100% 4px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) bottom left / 60% 4px no-repeat;
+}
+
+.badge {
+  margin-left: -0.75rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+}
+
+.topbar-nav { display: flex; gap: 1.25rem; }
+
+.topbar-nav a {
+  padding: 0.25rem 0;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+
+.topbar-nav a:hover { color: var(--ink); }
+.topbar-nav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+
+.topbar-user {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-left: auto;
+  font-size: 0.9375rem;
+}
+
+.topbar-user form { margin: 0; }
+
+/* Main column */
+
+.page {
+  flex: 1;
+  width: 100%;
+  max-width: calc(var(--column) + 2.5rem);
+  margin: 0 auto;
+  padding: 2.5rem 1.25rem 3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+}
+
+.page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.75rem 1.5rem; }
+
+.pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+
+.pill {
+  display: inline-flex;
+  gap: 0.375rem;
+  padding: 0.125rem 0.75rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+
+/* Buttons */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.5rem;
+  padding: 0 1rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 550;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover { filter: brightness(1.08); }
+
+.button[data-variant="quiet"] {
+  min-height: 2rem;
+  padding: 0 0.75rem;
+  border-color: var(--line);
+  background: transparent;
+  color: var(--ink);
+}
+
+.button[data-variant="quiet"]:hover { border-color: var(--muted); filter: none; }
+
+/* Forms */
+
+label { display: block; margin-bottom: 0.375rem; font-size: 0.875rem; font-weight: 550; }
+
+input, textarea {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+
+textarea { resize: vertical; min-height: 5rem; }
+
+.search { display: grid; grid-template-columns: 1fr auto; gap: 0 0.5rem; max-width: 32rem; }
+.search label { grid-column: 1 / -1; }
+
+/* Results */
+
+.results {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.results caption {
+  caption-side: top;
+  padding-bottom: 0.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-align: left;
+}
+
+.results caption a { margin-left: 0.5rem; }
+
+.results th, .results td { padding: 0.625rem 1rem; text-align: left; }
+
+.results th {
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 550;
+}
+
+.results td:first-child { font-weight: 550; }
+.results tbody tr + tr td { border-top: 1px solid var(--line); }
+.results tbody tr:hover { background: var(--accent-soft); }
+
+/* Messages */
+
+.notice {
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--line);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--surface);
+  max-width: 40rem;
+}
+
+.notice[data-tone="error"] { border-left-color: var(--error); background: var(--error-soft); color: var(--ink); }
+.notice[data-tone="ok"] { border-left-color: var(--accent); background: var(--accent-soft); }
+
+/* Suggest a change (legacy) */
+
+.suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 40rem;
+  padding-top: 1.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.form-foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 0.75rem; font-size: 0.875rem; }
+
+/* Sign-in choice and logout confirm (legacy) */
+
+.signin, .confirm { display: flex; flex-direction: column; gap: 1.25rem; max-width: 36rem; padding-top: 2rem; }
+.confirm form { display: flex; gap: 0.75rem; align-items: center; }
+.confirm .button { min-height: 2.5rem; }
+
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; }
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 1.25rem 1.25rem 1.125rem;
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.choice strong { font-size: 1.125rem; font-weight: 600; }
+.choice span { color: var(--muted); }
+.choice:hover { border-color: var(--accent); }
+
+/*
+  Session strip: a ticket stub. The key prefix sits on the stub, left of a dashed perforation;
+  the two notches at the ends of the perforation are circles in the page colour, clipped by the strip.
+*/
+
+.session-strip {
+  --stub: 11rem;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: stretch;
+  width: calc(100% - 2.5rem);
+  max-width: var(--column);
+  margin: 0 auto 1.5rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.session-strip::before, .session-strip::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--stub) - 0.625rem);
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+.session-strip::before { top: -0.625rem; }
+.session-strip::after { bottom: -0.625rem; }
+
+.session-strip-key {
+  flex: 0 0 var(--stub);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.875rem 1.25rem;
+  border-right: 2px dashed var(--line);
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.session-strip code {
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+.session-strip dl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.75rem;
+  margin: 0;
+  padding: 0.875rem 1.25rem 0.875rem 1.75rem;
+}
+
+.session-strip dl div { display: flex; gap: 0.375rem; }
+.session-strip dd { margin: 0; color: var(--ink); }
+
+@media (max-width: 40rem) {
+  .topbar-user { margin-left: 0; width: 100%; justify-content: space-between; }
+  .results th:nth-child(2), .results td:nth-child(2) { display: none; }
+  .form-foot { flex-direction: column; align-items: stretch; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

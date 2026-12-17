@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Shared\Shared.csproj" />
     <ProjectReference Include="..\..\src\Portal.Api\Portal.Api.csproj" />
+    <ProjectReference Include="..\..\src\Legacy.Mvc\Legacy.Mvc.csproj" />
   </ItemGroup>
 
 </Project>
