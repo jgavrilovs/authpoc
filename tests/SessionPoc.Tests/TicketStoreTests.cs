@@ -64,6 +64,35 @@ public sealed class TicketStoreTests : IAsyncLifetime
         Assert.InRange(ttl.Value, TimeSpan.FromMinutes(29), TimeSpan.FromMinutes(30));
     }
 
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
+    public async Task Ttl_is_measured_with_the_injected_clock()
+    {
+        var clock = new DateTimeOffset(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var store = new RedisTicketStore(_redis, new FixedClock(clock));
+        var ticket = NewTicket(TimeSpan.Zero);
+        ticket.Properties.ExpiresUtc = clock.AddMinutes(10);
+
+        var key = await store.StoreAsync(ticket);
+
+        var ttl = await _redis.GetDatabase().KeyTimeToLiveAsync(SessionDefaults.TicketKeyPrefix + key);
+        Assert.NotNull(ttl);
+        Assert.InRange(ttl.Value, TimeSpan.FromMinutes(9), TimeSpan.FromMinutes(10));
+    }
+
+    [Fact]
+    public async Task Store_rejects_ticket_without_expiry()
+    {
+        var ticket = NewTicket(TimeSpan.FromMinutes(30));
+        ticket.Properties.ExpiresUtc = null;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _store.StoreAsync(ticket));
+    }
+
     [Fact]
     public async Task Renew_after_remove_does_not_recreate_session()
     {

@@ -1,6 +1,8 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http;
+using StackExchange.Redis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -17,10 +19,11 @@ public sealed class SessionWiringTests(InfraFixture infra)
         public override DateTimeOffset GetUtcNow() => now;
     }
 
-    private ServiceProvider Build(bool readOnly, TimeProvider? time = null)
+    // Redis database 1 is used only by the key-ring tests below, so their empty ring cannot disturb other tests.
+    private ServiceProvider Build(bool readOnly, TimeProvider? time = null, string? redisSuffix = null)
     {
         var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Redis"] = infra.RedisConnectionString })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Redis"] = infra.RedisConnectionString + redisSuffix })
             .Build();
         var services = new ServiceCollection().AddLogging();
         if (time is not null)
@@ -56,5 +59,56 @@ public sealed class SessionWiringTests(InfraFixture infra)
         var options = sp.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(SessionDefaults.Scheme);
 
         Assert.Same(clock, options.TimeProvider);
+    }
+
+    private static AuthenticationTicket NewTicket()
+    {
+        var identity = new ClaimsIdentity([new Claim("sub", "alice")], "test");
+        return new AuthenticationTicket(new ClaimsPrincipal(identity), new AuthenticationProperties(), SessionDefaults.Scheme);
+    }
+
+    private static ISecureDataFormat<AuthenticationTicket> Format(ServiceProvider sp) =>
+        sp.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(SessionDefaults.Scheme).TicketDataFormat;
+
+    private ServiceProvider BuildOnEmptyKeyRing(bool readOnly)
+    {
+        const string suffix = ",defaultDatabase=1";
+        using (var redis = ConnectionMultiplexer.Connect(infra.RedisConnectionString + suffix))
+            redis.GetDatabase().KeyDelete(SessionDefaults.DataProtectionKey);
+        return Build(readOnly, redisSuffix: suffix);
+    }
+
+    [Fact]
+    public void Read_only_app_reads_cookie_protected_by_the_other_app()
+    {
+        using var legacy = BuildOnEmptyKeyRing(readOnly: false);
+        using var api = BuildOnEmptyKeyRing(readOnly: true);
+
+        var cookie = Format(legacy).Protect(NewTicket());
+        var ticket = Format(api).Unprotect(cookie);
+
+        Assert.NotNull(ticket);
+        Assert.Equal("alice", ticket.Principal.FindFirstValue("sub"));
+    }
+
+    [Fact]
+    public async Task Read_only_app_started_first_recovers_and_creates_no_key()
+    {
+        using var api = BuildOnEmptyKeyRing(readOnly: true);
+        using var legacy = Build(readOnly: false, redisSuffix: ",defaultDatabase=1");
+        var keys = api.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+
+        // Empty ring: the cookie read means "signed out", not an exception, and no key is created.
+        // The cookie is well formed (protected with a ring in another Redis database) so the read reaches the key ring.
+        using var stranger = Build(readOnly: false, redisSuffix: ",defaultDatabase=2");
+        Assert.Null(Format(api).Unprotect(Format(stranger).Protect(NewTicket())));
+        Assert.Equal(0, await keys.ListLengthAsync(SessionDefaults.DataProtectionKey));
+
+        // The failure was not cached: once the other app has created a key, the read-only app can read.
+        var cookie = Format(legacy).Protect(NewTicket());
+        var ticket = Format(api).Unprotect(cookie);
+
+        Assert.NotNull(ticket);
+        Assert.Equal("alice", ticket.Principal.FindFirstValue("sub"));
     }
 }

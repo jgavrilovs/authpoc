@@ -26,7 +26,12 @@ public static class SessionServiceCollectionExtensions
                 ?? throw new InvalidOperationException("ConnectionStrings:Redis is not set.")));
         services.AddSingleton<RedisTicketStore>();
 
-        services.AddDataProtection().SetApplicationName(SessionDefaults.ApplicationName);
+        var dataProtection = services.AddDataProtection().SetApplicationName(SessionDefaults.ApplicationName);
+        // Portal.Api must never create keys: with an empty ring it would cache a ring that lacks Legacy.Mvc's key.
+        // With generation off, an empty ring throws instead of being cached, so the next call retries and a cookie
+        // read (SecureDataFormat.Unprotect catches it) means "signed out".
+        if (readOnly)
+            dataProtection.DisableAutomaticKeyGeneration();
         // Same as PersistKeysToStackExchangeRedis, but takes Redis from the real container instead of building a second one.
         services.AddOptions<KeyManagementOptions>().Configure<IConnectionMultiplexer>((options, redis) =>
             options.XmlRepository = new RedisXmlRepository(() => redis.GetDatabase(), SessionDefaults.DataProtectionKey));
