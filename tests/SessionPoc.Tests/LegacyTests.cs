@@ -257,6 +257,82 @@ public sealed partial class LegacyTests(InfraFixture infra)
         Assert.False(await redis.GetDatabase().KeyExistsAsync(SessionDefaults.TicketKeyPrefix + key));
     }
 
+    private async Task DeleteSessionAsync(LegacyFactory legacy)
+    {
+        await using var redis = await ConnectionMultiplexer.ConnectAsync(infra.RedisConnectionString);
+        await redis.GetDatabase().KeyDeleteAsync(SessionDefaults.TicketKeyPrefix + legacy.SessionKeyOf(legacy.AuthCookie!));
+    }
+
+    [Fact]
+    public async Task Logout_after_the_session_is_gone_goes_home()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+        var page = await HtmlAsync(await client.GetAsync("/logout", Ct));
+        await DeleteSessionAsync(legacy);
+
+        var response = await client.PostAsync("/logout", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = AntiforgeryField().Match(page).Groups[1].Value,
+        }), Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/", response.Headers.Location!.OriginalString);
+    }
+
+    [Fact]
+    public async Task Logout_with_a_bad_antiforgery_token_is_rejected_and_keeps_the_session()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        var key = legacy.SessionKeyOf(await legacy.SignInAsync());
+        using var client = legacy.CreateHttpsClient();
+        await client.GetAsync("/logout", Ct);
+
+        var response = await client.PostAsync("/logout", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = "not-a-token",
+        }), Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        await using var redis = await ConnectionMultiplexer.ConnectAsync(infra.RedisConnectionString);
+        Assert.True(await redis.GetDatabase().KeyExistsAsync(SessionDefaults.TicketKeyPrefix + key));
+    }
+
+    [Fact]
+    public async Task Suggestion_after_the_session_is_gone_goes_home_without_return_url()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+        var page = await HtmlAsync(await client.GetAsync("/companies", Ct));
+        await DeleteSessionAsync(legacy);
+        var body = $"Lost ({Guid.NewGuid()})";
+
+        var response = await client.PostAsync("/suggestions", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["body"] = body,
+            ["__RequestVerificationToken"] = AntiforgeryField().Match(page).Groups[1].Value,
+        }), Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/", response.Headers.Location!.OriginalString);
+        Assert.Equal(0, await CountSuggestionsAsync(body));
+    }
+
+    [Fact]
+    public async Task Companies_with_a_portfolio_not_the_users_own_is_403()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync(portfolio: 99);
+        using var client = legacy.CreateHttpsClient();
+
+        var response = await client.GetAsync("/companies", Ct);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+    }
+
     [Fact]
     public async Task Pages_link_the_shared_stylesheet()
     {

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using SessionPoc.Api.Controllers;
 
 namespace SessionPoc.Tests.Support;
@@ -14,6 +15,7 @@ public sealed class ApiFactory(InfraFixture infra, TimeProvider? time = null) : 
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        builder.ConfigureLogging(logging => logging.ClearProviders());
         builder.UseSetting("ConnectionStrings:Redis", infra.RedisConnectionString);
         builder.UseSetting("ConnectionStrings:Portal", infra.PostgresConnectionString);
         if (time is not null)

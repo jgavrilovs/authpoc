@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -30,12 +31,26 @@ public sealed class AccountController : Controller
     [HttpGet("/logout")]
     public IActionResult ConfirmLogout() => View("Logout");
 
-    /// <summary>Ends the session here (Cookies removes the ticket from Redis), then at the user's own Keycloak realm.</summary>
+    /// <summary>
+    /// Ends the session here (Cookies removes the ticket from Redis), then at the user's own Keycloak realm.
+    /// A request that is no longer signed in (session gone from Redis) just goes home: its antiforgery token was
+    /// issued to the user and would fail now. A signed-in request still has its token checked.
+    /// </summary>
     [HttpPost("/logout")]
-    public IActionResult Logout()
+    [IgnoreAntiforgeryToken]
+    public async Task<IActionResult> Logout([FromServices] IAntiforgery antiforgery)
     {
         if (User.Identity?.IsAuthenticated != true)
             return LocalRedirect("/");
+
+        try
+        {
+            await antiforgery.ValidateRequestAsync(HttpContext);
+        }
+        catch (AntiforgeryValidationException)
+        {
+            return BadRequest();
+        }
 
         return SignOut(new AuthenticationProperties { RedirectUri = "/" }, SessionDefaults.Scheme, User.GetCurrentUser().Idp);
     }

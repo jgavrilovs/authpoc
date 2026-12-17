@@ -13,6 +13,22 @@ builder.Services.Configure<CookieAuthenticationOptions>(SessionDefaults.Scheme, 
     // A signed-out page request goes to the sign-in choice, which passes returnUrl on to /login/{idp}.
     options.LoginPath = "/";
     options.ReturnUrlParameter = "returnUrl";
+
+    // Only a GET or HEAD can be returned to: after login the browser would GET a POST-only path such as
+    // /suggestions and get 405. Other methods go to the sign-in choice with no returnUrl.
+    var redirectToLogin = options.Events.OnRedirectToLogin;
+    options.Events.OnRedirectToLogin = context =>
+    {
+        if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
+            context.RedirectUri = context.Request.PathBase + context.Options.LoginPath;
+        return redirectToLogin(context);
+    };
+    // A portfolio that is not the user's own (OwnPortfolio policy): a plain 403, there is no access-denied page.
+    options.Events.OnRedirectToAccessDenied = context =>
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Task.CompletedTask;
+    };
 });
 builder.Services.AddAuthentication().AddOidcLogins(builder.Configuration);
 builder.Services.AddAuthorization();

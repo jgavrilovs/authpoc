@@ -49,12 +49,16 @@ public sealed class CompanyCatalog(NpgsqlDataSource db)
 
 public static class CatalogServiceCollectionExtensions
 {
-    /// <summary>The connection string is read when first used, so tests can swap configuration.</summary>
+    /// <summary>
+    /// Registers the catalog and the <see cref="OwnPortfolio"/> policy. The connection string is read when first used,
+    /// so tests can swap configuration.
+    /// </summary>
     public static IServiceCollection AddCatalog(this IServiceCollection services, IConfiguration config)
     {
         services.AddSingleton(_ => NpgsqlDataSource.Create(config.GetConnectionString("Portal")
             ?? throw new InvalidOperationException("ConnectionStrings:Portal is not set.")));
         services.AddSingleton<CompanyCatalog>();
+        OwnPortfolio.AddPolicy(services);
         return services;
     }
 }

@@ -7,18 +7,19 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using SessionPoc.Legacy.Controllers;
 using SessionPoc.Session;
 
 namespace SessionPoc.Tests.Support;
 
 /// <summary>
-/// Legacy.Mvc in memory, on the infra containers, with no Keycloak: both OIDC schemes get a fixed configuration
-/// pointing at https://idp.test, which is never contacted. Adds POST /_test/signin, which signs in staff:anna
+/// Legacy.Mvc in memory, on the infra containers, with no Keycloak: both OIDC schemes talk to <see cref="Idp"/>
+/// at https://idp.test (see <see cref="StartLoginAsync"/>). Adds POST /_test/signin, which signs in staff:anna
 /// (portfolio 1 unless ?portfolio= says otherwise, mode Simple). Clients share one cookie jar, <see cref="Cookies"/>.
 /// Pass apiAddress to point the /api proxy at a running Portal.Api.
 /// </summary>
@@ -26,12 +27,15 @@ public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null,
     : WebApplicationFactory<HomeController>
 {
     public static readonly Uri Origin = new("https://localhost");
-    public const string IdpOrigin = "https://idp.test";
+    public const string IdpOrigin = FakeIdp.Origin;
 
     public CookieContainer Cookies { get; } = new();
 
+    public FakeIdp Idp { get; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        builder.ConfigureLogging(logging => logging.ClearProviders());
         builder.UseSetting("ConnectionStrings:Redis", infra.RedisConnectionString);
         builder.UseSetting("ConnectionStrings:Portal", infra.PostgresConnectionString);
         if (apiAddress is not null)
@@ -42,11 +46,12 @@ public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null,
             if (time is not null)
                 services.Replace(ServiceDescriptor.Singleton(time));
             services.AddTransient<IStartupFilter, TestSignIn>();
-            // Configure runs before the handler's PostConfigure, which then wraps this in a static configuration manager.
-            services.ConfigureAll<OpenIdConnectOptions>(options => options.Configuration = new OpenIdConnectConfiguration
+            // Configure runs before the handler's PostConfigure, which then wraps this in a static configuration manager
+            // and keeps this backchannel.
+            services.ConfigureAll<OpenIdConnectOptions>(options =>
             {
-                AuthorizationEndpoint = IdpOrigin + "/auth",
-                EndSessionEndpoint = IdpOrigin + "/logout",
+                options.Configuration = Idp.CreateConfiguration();
+                options.Backchannel = new HttpClient(Idp);
             });
         });
     }
@@ -71,6 +76,24 @@ public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null,
             .TicketDataFormat.Unprotect(cookie);
 
     public string SessionKeyOf(string cookie) => Unprotect(cookie)!.Principal.Claims.Single().Value;
+
+    public sealed record PendingLogin(string Scheme, string State, string Nonce);
+
+    /// <summary>Starts a login as the browser would: GET /login/{scheme}, keeping the correlation and nonce cookies.</summary>
+    public async Task<PendingLogin> StartLoginAsync(HttpClient client, string scheme)
+    {
+        var response = await client.GetAsync($"/login/{scheme}", TestContext.Current.CancellationToken);
+        var query = QueryHelpers.ParseQuery(response.Headers.Location!.Query);
+        return new PendingLogin(scheme, query["state"]!, query["nonce"]!);
+    }
+
+    /// <summary>Finishes a login as Keycloak's form_post would, with an id token for the given user.</summary>
+    public Task<HttpResponseMessage> FinishLoginAsync(HttpClient client, PendingLogin login, string username, string name)
+    {
+        Idp.NextUser = (username, name, login.Nonce);
+        var form = new FormUrlEncodedContent(new Dictionary<string, string> { ["code"] = "fake-code", ["state"] = login.State });
+        return client.PostAsync($"/signin-{login.Scheme}", form, TestContext.Current.CancellationToken);
+    }
 
     private sealed class TestSignIn : IStartupFilter
     {

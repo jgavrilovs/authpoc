@@ -7,24 +7,20 @@ using SessionPoc.Session;
 namespace SessionPoc.Api.Controllers;
 
 [ApiController]
-[Authorize]
+[Authorize(Policy = OwnPortfolio.PolicyName)]
 [Route("api/me")]
-public sealed class MeController(CompanyCatalog catalog) : ControllerBase
+public sealed class MeController : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> Get()
     {
         var user = User.GetCurrentUser();
-        var portfolio = (await catalog.GetPortfoliosAsync(user.UserId)).FirstOrDefault(p => p.Id == user.PortfolioId);
-        if (portfolio is null)
-            return Forbid();
-
         var auth = await HttpContext.AuthenticateAsync();
         return Ok(new
         {
             user.Name,
             user.Idp,
-            Portfolio = portfolio,
+            Portfolio = OwnPortfolio.Get(HttpContext),
             user.Mode,
             Session = SessionInfo.From(auth.Properties!),
         });

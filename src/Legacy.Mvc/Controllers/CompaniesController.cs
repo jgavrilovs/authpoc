@@ -14,7 +14,7 @@ public sealed record CompaniesPage(
     string? SuggestionError = null,
     bool SuggestionSent = false);
 
-[Authorize]
+[Authorize(Policy = OwnPortfolio.PolicyName)]
 public sealed class CompaniesController(CompanyCatalog catalog) : Controller
 {
     public const int MaxSuggestionLength = 200;
@@ -37,12 +37,8 @@ public sealed class CompaniesController(CompanyCatalog catalog) : Controller
 
     private async Task<IActionResult> PageAsync(string? q, string? suggestion = null, string? error = null, bool sent = false)
     {
-        var user = User.GetCurrentUser();
-        var portfolio = (await catalog.GetPortfoliosAsync(user.UserId)).FirstOrDefault(p => p.Id == user.PortfolioId);
-        if (portfolio is null)
-            return StatusCode(StatusCodes.Status403Forbidden);
-
+        var portfolio = OwnPortfolio.Get(HttpContext);
         var companies = await catalog.SearchAsync(portfolio.Id, q);
-        return View("Index", new CompaniesPage(user, portfolio, q, companies, suggestion, error, sent));
+        return View("Index", new CompaniesPage(User.GetCurrentUser(), portfolio, q, companies, suggestion, error, sent));
     }
 }

@@ -77,6 +77,13 @@ public static class OidcLogins
             return;
         }
 
+        // Another tab may have finished a login since this one started. Signing in now would renew that live
+        // session's key with this user's ticket, so end it first: sign-out removes the old key from Redis and clears
+        // the handler's key, so the sign-in that follows stores a new one. The response then carries the deleting
+        // Set-Cookie before the new one, and the browser keeps the last (CookieAuthenticationHandler, release/11.0).
+        if ((await context.HttpContext.AuthenticateAsync(SessionDefaults.Scheme)).Succeeded)
+            await context.HttpContext.SignOutAsync(SessionDefaults.Scheme);
+
         var user = new CurrentUser(userId, idToken.FindFirstValue("name") ?? username, context.Scheme.Name, portfolio.Id, UserMode.Simple);
         context.Principal = user.ToPrincipal();
     }

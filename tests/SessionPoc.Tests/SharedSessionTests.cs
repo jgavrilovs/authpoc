@@ -92,15 +92,17 @@ public sealed class SharedSessionTests(InfraFixture infra) : IAsyncLifetime
         Assert.Equal("Sweden", ikea.GetProperty("country").GetString());
     }
 
-    [Fact]
-    public async Task Portfolio_not_the_users_own_is_403_with_no_redirect()
+    [Theory]
+    [InlineData("/api/me")]
+    [InlineData("/api/companies")]
+    public async Task Portfolio_not_the_users_own_is_403_with_no_redirect(string url)
     {
         await using var legacy = new LegacyFactory(infra);
         await using var api = new ApiFactory(infra);
         var cookie = await legacy.SignInAsync(portfolio: 99);
         using var client = api.CreateHttpsClient();
 
-        var response = await GetWithCookieAsync(client, "/api/me", cookie);
+        var response = await GetWithCookieAsync(client, url, cookie);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Null(response.Headers.Location);
@@ -214,5 +216,24 @@ public sealed class SharedSessionTests(InfraFixture infra) : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("Anna Berg", (await JsonAsync(response)).GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task Proxied_api_call_past_half_life_renews_the_session()
+    {
+        var clock = new TestClock();
+        await using var api = new ApiFactory(infra, clock);
+        await using var legacy = new LegacyFactory(infra, clock, StartOnKestrel(api));
+        var key = legacy.SessionKeyOf(await legacy.SignInAsync());
+        var before = await StoredTicketAsync(key);
+        using var client = legacy.CreateHttpsClient();
+
+        clock.Advance(TimeSpan.FromMinutes(16));
+        var response = await client.GetAsync("/api/me", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(response.Headers.GetValues("Set-Cookie"), c => c.StartsWith(SessionDefaults.CookieName + "="));
+        Assert.Equal(key, legacy.SessionKeyOf(legacy.AuthCookie!));
+        Assert.Equal(before.Properties.ExpiresUtc + TimeSpan.FromMinutes(16), (await StoredTicketAsync(key)).Properties.ExpiresUtc);
     }
 }
