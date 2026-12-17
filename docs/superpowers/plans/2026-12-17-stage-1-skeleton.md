@@ -92,7 +92,7 @@ Rules that are easy to miss:
 
 **Interfaces:**
 - Consumes: `AddPortalSession`, `RedisTicketStore`, `InfraFixture`.
-- Produces: `enum UserMode { Simple, Advanced }`; `record CurrentUser(string UserId, string Name, string Idp, int PortfolioId, UserMode Mode)`; `PortalClaims` constants `uid`, `name`, `idp`, `portfolio_id`, `mode`; `CurrentUser ClaimsPrincipal.GetCurrentUser()`; `ClaimsPrincipal CurrentUser.ToPrincipal()`.
+- Produces: `enum UserMode { Simple, Advanced }`; `record CurrentUser(string UserId, string Name, string Idp, int PortfolioId, UserMode Mode)`; `PortalClaims` constants `sub`, `name`, `idp`, `portfolio_id`, `mode`; `CurrentUser ClaimsPrincipal.GetCurrentUser()`; `ClaimsPrincipal CurrentUser.ToPrincipal()`.
 - Produces: `record SessionInfo(string KeyPrefix, DateTimeOffset RenewedAt, DateTimeOffset ExpiresAt)` with `static SessionInfo From(AuthenticationProperties)`; `KeyPrefix` is the first 6 characters only.
 - Produces: `record Portfolio(int Id, string Name)`, `record Company(int Id, string Name, string Sector, string Country)`, and `CompanyCatalog(NpgsqlDataSource db)` with `Task<IReadOnlyList<Portfolio>> GetPortfoliosAsync(string userId)`, `Task<IReadOnlyList<Company>> SearchAsync(int portfolioId, string? query)` (case-insensitive contains, by name; empty query returns all), `Task AddSuggestionAsync(string userId, string body)`; registered by `AddCatalog(this IServiceCollection, IConfiguration)` using `ConnectionStrings:Portal`.
 - Produces HTTP: `GET /api/me` returns `{ name, idp, portfolio: { id, name }, mode, session: { keyPrefix, renewedAt, expiresAt } }` with mode as a string; `GET /api/companies?q=` returns `Company[]`. Both need a signed-in user; without one they return 401.
