@@ -21,7 +21,7 @@
 - Compose ports bind to 127.0.0.1 only. Containers have no volumes, so `docker compose down` resets the lab.
 - Do not build anything from Stages 2 to 6 (changing settings, token storage, stale-tab guard, CSRF header).
 - Keep code small and readable; this is a learning lab.
-- Commit messages end with `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
+- Commit messages end with the Co-Authored-By line your own session gives you, naming the model that wrote the commit.
 
 ## Review Focus
 
