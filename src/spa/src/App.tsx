@@ -1,0 +1,136 @@
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, type Company, type Me, getMe, searchCompanies } from "./api";
+
+type Results = { query: string; companies: Company[] };
+
+const utcTime = (iso: string) => new Date(iso).toISOString().slice(11, 19) + " UTC";
+
+function Notice({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+  if (error.kind === "forbidden")
+    return (
+      <p className="notice" data-tone="error" role="alert">
+        This portfolio is no longer yours, so its companies cannot be shown. Log out and sign in again.
+      </p>
+    );
+  return (
+    <p className="notice" data-tone="error" role="alert">
+      Something went wrong. <button className="button" data-variant="quiet" onClick={onRetry}>Try again</button>
+    </p>
+  );
+}
+
+export function App() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [results, setResults] = useState<Results | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [text, setText] = useState("");
+  const latest = useRef(0);
+
+  // Each run gets a number; a response that is no longer the latest run is dropped.
+  const run = useCallback(async (q: string) => {
+    const id = ++latest.current;
+    try {
+      const [found, current] = await Promise.all([searchCompanies(q), getMe()]);
+      if (id !== latest.current) return;
+      // The session strip is refreshed with every search, so it shows the renewal the search caused.
+      setMe(current);
+      setResults({ query: q, companies: found });
+      setError(null);
+    } catch (e) {
+      if (id !== latest.current) return;
+      setError(e instanceof ApiError ? e : new ApiError("failed"));
+    }
+  }, []);
+
+  useEffect(() => { void run(""); }, [run]);
+
+  const search = (q: string) => { setText(q); void run(q); };
+  const submit = (e: FormEvent) => { e.preventDefault(); search(text); };
+
+  const searched = results !== null && results.query !== "";
+  const portfolio = me?.portfolio.name;
+
+  return (
+    <>
+      <header className="topbar">
+        <a className="brand" href="/">Portfolio Desk</a>
+        <span className="badge">SPA</span>
+        {me && (
+          <>
+            <nav className="topbar-nav" aria-label="Main">
+              <a href="/companies">Companies</a>
+              <a href="/app/" aria-current="page">Explorer</a>
+            </nav>
+            <div className="topbar-user">
+              <span>{me.name} <span className="muted">{me.idp === "staff" ? "staff" : "customer"}</span></span>
+              <a className="button" data-variant="quiet" href="/logout">Log out</a>
+            </div>
+          </>
+        )}
+      </header>
+
+      <main className="page">
+        {me && (
+          <>
+            <div className="page-head">
+              <h1>Companies</h1>
+              <ul className="pills" aria-label="Current view">
+                <li className="pill"><span className="muted">Portfolio</span> {portfolio}</li>
+                <li className="pill"><span className="muted">Mode</span> {me.mode}</li>
+              </ul>
+            </div>
+
+            <form className="search" onSubmit={submit} role="search">
+              <label htmlFor="q">Search by name</label>
+              <input id="q" name="q" type="search" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" />
+              <button className="button">Search</button>
+            </form>
+          </>
+        )}
+
+        {error && <Notice error={error} onRetry={() => search(results?.query ?? "")} />}
+
+        {results && me && (results.companies.length === 0 ? (
+          <p className="notice">
+            No company in {portfolio} has “{results.query}” in its name.{" "}
+            <a href="/app/" onClick={(e) => { e.preventDefault(); search(""); }}>Show all</a>
+          </p>
+        ) : (
+          <table className="results">
+            <caption>
+              {results.companies.length} {results.companies.length === 1 ? "company" : "companies"}{" "}
+              {searched ? `matching “${results.query}”` : `in ${portfolio}`}
+              {searched && (
+                <a href="/app/" onClick={(e) => { e.preventDefault(); search(""); }}>Show all</a>
+              )}
+            </caption>
+            <thead>
+              <tr><th scope="col">Name</th><th scope="col">Sector</th><th scope="col">Country</th></tr>
+            </thead>
+            <tbody>
+              {results.companies.map((c) => (
+                <tr key={c.id}><td>{c.name}</td><td>{c.sector}</td><td>{c.country}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        ))}
+      </main>
+
+      {me && (
+        <footer className="session-strip" aria-label="Session">
+          <p className="session-strip-key">Session <code>{me.session.keyPrefix}…</code></p>
+          <dl>
+            <div>
+              <dt>Renewed at</dt>
+              <dd><time dateTime={me.session.renewedAt}>{utcTime(me.session.renewedAt)}</time></dd>
+            </div>
+            <div>
+              <dt>Expires at</dt>
+              <dd><time dateTime={me.session.expiresAt}>{utcTime(me.session.expiresAt)}</time></dd>
+            </div>
+          </dl>
+        </footer>
+      )}
+    </>
+  );
+}
