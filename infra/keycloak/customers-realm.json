@@ -1,0 +1,36 @@
+{
+  "realm": "customers",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "portal",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "dev-only-customers-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["https://localhost:7443/signin-customers"],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://localhost:7443/signout-callback-customers"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "carl",
+      "enabled": true,
+      "email": "carl@example.test",
+      "emailVerified": true,
+      "firstName": "Carl",
+      "lastName": "Lund",
+      "credentials": [{ "type": "password", "value": "dev-only-password", "temporary": false }]
+    }
+  ]
+}
