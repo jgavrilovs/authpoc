@@ -1,0 +1,10 @@
+@{
+    ViewData["Title"] = "Portfolio not available";
+}
+<p class="notice" data-tone="error" role="alert">
+    This portfolio is no longer yours, so its companies cannot be shown.
+</p>
+<form method="post" action="/logout" asp-antiforgery="true">
+    <button class="button">Log out</button>
+</form>
+<p class="muted">Then sign in again.</p>

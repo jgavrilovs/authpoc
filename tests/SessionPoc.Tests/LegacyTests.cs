@@ -331,6 +331,25 @@ public sealed partial class LegacyTests(InfraFixture infra)
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Null(response.Headers.Location);
+        var html = await HtmlAsync(response);
+        Assert.Contains("This portfolio is no longer yours, so its companies cannot be shown.", html);
+        Assert.Contains("action=\"/logout\"", html);
+        Assert.Contains("Portfolio Desk", html);
+    }
+
+    [Fact]
+    public async Task Suggestion_with_a_portfolio_not_the_users_own_is_403_with_a_page_and_saves_nothing()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync(portfolio: 99);
+        using var client = legacy.CreateHttpsClient();
+        var body = $"Not mine ({Guid.NewGuid()})";
+
+        var response = await PostFormAsync(client, "/companies", "/suggestions", new() { ["body"] = body });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains("This portfolio is no longer yours", await HtmlAsync(response));
+        Assert.Equal(0, await CountSuggestionsAsync(body));
     }
 
     [Fact]

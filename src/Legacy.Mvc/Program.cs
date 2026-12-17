@@ -23,7 +23,7 @@ builder.Services.Configure<CookieAuthenticationOptions>(SessionDefaults.Scheme, 
             context.RedirectUri = context.Request.PathBase + context.Options.LoginPath;
         return redirectToLogin(context);
     };
-    // A portfolio that is not the user's own (OwnPortfolio policy): a plain 403, there is no access-denied page.
+    // There is no access-denied page: a forbidden result is a plain 403. (CompaniesController renders its own 403 page.)
     options.Events.OnRedirectToAccessDenied = context =>
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;

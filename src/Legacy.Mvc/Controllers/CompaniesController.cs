@@ -14,17 +14,23 @@ public sealed record CompaniesPage(
     string? SuggestionError = null,
     bool SuggestionSent = false);
 
-[Authorize(Policy = OwnPortfolio.PolicyName)]
-public sealed class CompaniesController(CompanyCatalog catalog) : Controller
+// Signed out: the cookie handler redirects to the sign-in choice. Signed in with a portfolio that is not the user's own
+// (OwnPortfolio policy): 403 with a normal page, checked here because an authorization failure has no view to render.
+[Authorize]
+public sealed class CompaniesController(CompanyCatalog catalog, IAuthorizationService authorization) : Controller
 {
     public const int MaxSuggestionLength = 200;
 
     [HttpGet("/companies")]
-    public Task<IActionResult> Index(string? q, bool sent = false) => PageAsync(q, sent: sent);
+    public async Task<IActionResult> Index(string? q, bool sent = false) =>
+        await ForbiddenPageAsync() ?? await PageAsync(q, sent: sent);
 
     [HttpPost("/suggestions")]
     public async Task<IActionResult> Suggest(string? body)
     {
+        if (await ForbiddenPageAsync() is { } forbidden)
+            return forbidden;
+
         body = body?.Trim();
         if (string.IsNullOrEmpty(body))
             return await PageAsync(null, body, "Write a suggestion before sending it.");
@@ -33,6 +39,15 @@ public sealed class CompaniesController(CompanyCatalog catalog) : Controller
 
         await catalog.AddSuggestionAsync(User.GetCurrentUser().UserId, body);
         return LocalRedirect("/companies?sent=true");
+    }
+
+    private async Task<ViewResult?> ForbiddenPageAsync()
+    {
+        if ((await authorization.AuthorizeAsync(User, HttpContext, OwnPortfolio.PolicyName)).Succeeded)
+            return null;
+
+        Response.StatusCode = StatusCodes.Status403Forbidden;
+        return View("Forbidden");
     }
 
     private async Task<IActionResult> PageAsync(string? q, string? suggestion = null, string? error = null, bool sent = false)
