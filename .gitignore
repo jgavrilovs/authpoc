@@ -1,0 +1,11 @@
+bin/
+obj/
+node_modules/
+.vs/
+.idea/
+.vscode/
+.DS_Store
+TestResults/
+*.user
+# SPA build output, produced by `npm run build`
+src/Legacy.Mvc/wwwroot/app/
