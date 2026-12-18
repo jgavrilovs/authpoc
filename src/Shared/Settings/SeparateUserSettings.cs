@@ -59,15 +59,27 @@ public sealed class SeparateUserSettings(IHttpContextAccessor accessor, NpgsqlDa
         $"update user_settings set mode = @mode, version = version + 1 where user_id = @userId returning {Columns}",
         new { userId = UserId, mode = mode.ToString() });
 
-    /// <summary>Creates the row on the user's first login only, so settings survive logout. The ticket gets no settings claims.</summary>
+    /// <summary>
+    /// Creates the row on the user's first login. On a later login it keeps the row, unless the saved portfolio is no
+    /// longer one of the user's own: then it moves to the first own portfolio and raises the version. One statement, so
+    /// it cannot race a switch. The new row is offered to the cache, or Redis would keep serving the lost portfolio until
+    /// its time to live ends. The ticket gets no settings claims.
+    /// </summary>
     public async Task<IReadOnlyList<Claim>> CreateAtLoginAsync(string userId, int firstPortfolioId)
     {
-        await using var conn = await db.OpenConnectionAsync();
-        await conn.ExecuteAsync(
-            """
-            insert into user_settings (user_id, portfolio_id, mode, version) values (@userId, @firstPortfolioId, 'Simple', 1)
-            on conflict (user_id) do nothing
-            """, new { userId, firstPortfolioId });
+        Row? changed;
+        await using (var conn = await db.OpenConnectionAsync())
+            changed = await conn.QuerySingleOrDefaultAsync<Row>(
+                $"""
+                insert into user_settings (user_id, portfolio_id, mode, version) values (@userId, @firstPortfolioId, 'Simple', 1)
+                on conflict (user_id) do update
+                    set portfolio_id = excluded.portfolio_id, version = user_settings.version + 1
+                    where not exists (select 1 from user_portfolios p
+                                      where p.user_id = excluded.user_id and p.portfolio_id = user_settings.portfolio_id)
+                returning {Columns}
+                """, new { userId, firstPortfolioId });
+        if (changed is not null)
+            await cache.WriteIfNewerAsync(userId, changed.ToSettings());
         return [];
     }
 

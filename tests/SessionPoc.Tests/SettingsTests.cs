@@ -308,6 +308,28 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Login_moves_a_portfolio_that_is_no_longer_the_users_to_the_first_own_one()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        // Test sign-in with portfolio 99 (anna does not own it): a bad row, and no cache key yet.
+        await legacy.SignInAsync(portfolio: 99);
+        using var client = legacy.CreateHttpsClient();
+        // This request fills the cache with the bad row.
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/companies", Ct)).StatusCode);
+        Assert.Equal(new UserSettings(99, UserMode.Simple, 1), await StoredSettingsAsync());
+
+        // Drop the session cookie, as a logout would (the 403 pages have no logout form here). Then a real login (the
+        // test sign-in would reset the row): the app's login step repairs the row and the cache.
+        foreach (Cookie cookie in legacy.Cookies.GetCookies(LegacyFactory.Origin))
+            cookie.Expired = true;
+        var login = await legacy.StartLoginAsync(client, "staff");
+        await legacy.FinishLoginAsync(client, login, "anna", "Anna Berg");
+
+        Assert.Equal(new UserSettings(1, UserMode.Simple, 2), await StoredSettingsAsync());
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/companies", Ct)).StatusCode);
+    }
+
+    [Fact]
     public async Task Ticket_is_not_rewritten_by_a_change()
     {
         await using var legacy = new LegacyFactory(infra);

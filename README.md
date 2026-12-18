@@ -26,11 +26,14 @@ Start Redis, Postgres and Keycloak, and wait until they are healthy:
 docker compose up -d --wait
 ```
 
-Postgres creates its tables only when its container is created. Stage 3 adds the table `user_settings`. If your containers were started before Stage 3, recreate them first (this also signs everybody out):
+Postgres creates its tables only when its container is created. Stage 3 adds the table `user_settings`. If your containers were started before Stage 3, recreate them first (this also signs everybody out). `docker compose up --force-recreate` alone is not enough, because the Postgres data volume is kept. Use both commands:
 
 ```
 docker compose down
+docker compose up -d --wait
 ```
+
+Restart both apps afterwards. The Data Protection keys are lost with `down`.
 
 Build the SPA into Legacy.Mvc (once, and again after you change it):
 
@@ -173,12 +176,14 @@ A request reads the settings once, when it first needs them. It reads Redis firs
 
 `On_separate_storage_the_renewal_race_leaves_the_ticket_as_login_wrote_it` checks the first point: after the race, the ticket is byte for byte what login wrote, apart from the renewal's new times.
 
+The race tests hold request B after it read its ticket and its settings. `Portfolio_change_survives_a_mode_change_that_started_before_it` therefore shows that B, which holds the old settings, changes only its own column and leaves the new portfolio alone. The cache rule (the third point) is checked by `SettingsCacheTests`.
+
 ### What the fix does not cover
 
 - **A page that is already open.** Another tab still shows the old portfolio until it loads again. If the user acts there, the server uses the current portfolio, not the one on the screen. Stage 5 adds a guard for this.
 - **The SPA's two calls.** The SPA asks for the companies, then for `/api/me`. If a switch happens between the two calls, the list of one portfolio is shown with the name of the other. Stage 5 returns the portfolio id with the results.
 - **A crash between Postgres and Redis.** A switch updates Postgres, then writes Redis. If the app stops between the two, Redis keeps the old version until the key expires (`Settings:CacheTtl`, 10 minutes by default).
-- **A portfolio that is no longer yours.** The settings now survive logout. If the saved portfolio is taken away from the user, signing in again does not change it, although the 403 page still says so. The user must switch to another portfolio, and the 403 page has no switch for that yet.
+- **A portfolio that is no longer yours.** The settings survive logout. If the saved portfolio is taken away from the user, the pages answer 403. Signing in again fixes it: the login moves the settings to the first portfolio the user owns and raises the version. The 403 page still has no switch of its own.
 
 ## Look at the session in Redis
 

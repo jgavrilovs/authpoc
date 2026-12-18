@@ -29,9 +29,9 @@ Findings from the Stage 1 final review that the later plans must account for.
   portfolio's companies with the other's name. Return the portfolio id with the results.
 - Done: both red tests in `LostUpdateTests` (renewal, and mode change) are green on
   `Settings:Storage=Separate` and still red on `Ticket`.
-- Found in Stage 3: settings now survive logout, so "log out and sign in again" on the 403 page no
-  longer gets the user out of a portfolio that is no longer theirs. Decide in Stage 5 (stale tab
-  guard) whether the 403 page offers a switch instead.
+- Found in Stage 3, done in Stage 3: settings survive logout, so a portfolio that is no longer the
+  user's own gave a 403 that signing in again did not fix. The login now moves the settings to the
+  first own portfolio (one statement, with a cache write). A switch on the 403 page is still open.
 
 ## Stage 4
 

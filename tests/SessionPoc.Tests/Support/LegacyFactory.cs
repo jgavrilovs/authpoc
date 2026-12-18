@@ -172,10 +172,10 @@ public sealed class LegacyFactory(
 }
 
 /// <summary>
-/// Test-only. Holds one request right after it has read its ticket from Redis, until the test releases it, so the test
+/// Test-only. Holds one request right after it has read its ticket from Redis, and (when signed in) its settings, until the test releases it, so the test
 /// can run another request in between. The order comes from these two signals, not from timing.
 ///
-/// Why reading early is enough (CookieAuthenticationHandler and AuthenticationHandler, release/11.0):
+/// Why reading early is enough for the ticket (CookieAuthenticationHandler and AuthenticationHandler, release/11.0):
 /// - IAuthenticationHandlerProvider is scoped and keeps one handler per scheme for the request, so UseAuthentication,
 ///   [Authorize] and SignInAsync later get this same handler instance.
 /// - AuthenticationHandler.AuthenticateAsync runs HandleAuthenticateAsync only once (HandleAuthenticateOnceAsync caches
@@ -185,6 +185,8 @@ public sealed class LegacyFactory(
 ///   and keeps a clone of this ticket (_refreshTicket). FinishResponseAsync, registered with Response.OnStarting in
 ///   InitializeHandlerAsync, writes that clone with SessionStore.RenewAsync, unless the request called SignInAsync
 ///   or SignOutAsync (_signInCalled, _signOutCalled).
+/// For the settings: on Ticket storage they are the ticket's claims, so the ticket read above is the read. On Separate
+/// storage the gate calls IUserSettings.GetAsync() itself, and the scoped instance keeps the result for the request.
 /// </summary>
 public sealed class RequestGate
 {
@@ -196,7 +198,7 @@ public sealed class RequestGate
     private readonly TaskCompletionSource _ticketRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    /// <summary>Completes when the held request has read its ticket (and decided about renewal).</summary>
+    /// <summary>Completes when the held request has read its ticket (and decided about renewal) and its settings.</summary>
     public Task WaitUntilTicketReadAsync() => _ticketRead.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
     /// <summary>Lets the held request continue.</summary>
@@ -204,7 +206,14 @@ public sealed class RequestGate
 
     internal async Task HoldAsync(HttpContext context)
     {
-        await context.AuthenticateAsync(SessionDefaults.Scheme);
+        var authenticated = await context.AuthenticateAsync(SessionDefaults.Scheme);
+        // IUserSettings is scoped and keeps what it read for the rest of the request. On Separate storage this is the
+        // read that matters: the request holds its settings from now on, as a request that started before the change.
+        if (authenticated.Succeeded)
+        {
+            context.User = authenticated.Principal!; // UseAuthentication has not run yet; IUserSettings reads context.User.
+            await context.RequestServices.GetRequiredService<IUserSettings>().GetAsync();
+        }
         _ticketRead.TrySetResult();
         await _released.Task.WaitAsync(Timeout, context.RequestAborted);
     }
