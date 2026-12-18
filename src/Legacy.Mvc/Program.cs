@@ -2,9 +2,9 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
 using SessionPoc.Catalog;
-using SessionPoc.Legacy;
 using SessionPoc.Legacy.Auth;
 using SessionPoc.Session;
+using SessionPoc.Settings;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -41,7 +41,7 @@ builder.Services.Configure<CookieAuthenticationOptions>(SessionDefaults.Scheme, 
 });
 builder.Services.AddAuthentication().AddOidcLogins(builder.Configuration);
 builder.Services.AddAuthorization();
-builder.Services.AddScoped<UserSettings>();
+builder.Services.AddUserSettings(builder.Configuration);
 builder.Services.AddControllersWithViews(options => options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
 builder.Services.AddReverseProxy().LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
 // The SPA's index.html names its hashed assets, so a browser must check for a new one after every rebuild.

@@ -2,17 +2,18 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using SessionPoc.Session;
+using SessionPoc.Settings;
 
 namespace SessionPoc.Catalog;
 
 /// <summary>
-/// The one check that the portfolio in the user's claims is still one of the user's own, as the authorization policy
-/// <see cref="PolicyName"/>. Every endpoint that shows portfolio data runs it: Portal.Api with
+/// The one check that the user's current portfolio (from <see cref="IUserSettings"/>) is still one of the user's own, as
+/// the authorization policy <see cref="PolicyName"/>. Every endpoint that shows portfolio data runs it: Portal.Api with
 /// [Authorize(Policy = OwnPortfolio.PolicyName)], Legacy.Mvc by calling IAuthorizationService.AuthorizeAsync with the
 /// HttpContext as the resource, so it can render its own 403 page. The policy fails when the user is signed out (the
-/// attribute then challenges) or the portfolio is not (or no longer) the user's (the attribute then forbids). On success
-/// the portfolio and the user's list of portfolios, which the handler loads anyway, are kept for the request; read them
-/// with <see cref="Get"/> and <see cref="GetAll"/>.
+/// attribute then challenges), has no settings, or the portfolio is not (or no longer) the user's (the attribute then
+/// forbids). On success the portfolio and the user's list of portfolios, which the handler loads anyway, are kept for the
+/// request; read them with <see cref="Get"/> and <see cref="GetAll"/>.
 /// </summary>
 public sealed class OwnPortfolio : IAuthorizationRequirement
 {
@@ -28,7 +29,7 @@ public sealed class OwnPortfolio : IAuthorizationRequirement
         context.Items[typeof(IReadOnlyList<Portfolio>)] as IReadOnlyList<Portfolio>
         ?? throw new InvalidOperationException($"The {PolicyName} policy has not succeeded for this request.");
 
-    private sealed class Handler(CompanyCatalog catalog) : AuthorizationHandler<OwnPortfolio>
+    private sealed class Handler(CompanyCatalog catalog, IUserSettings userSettings) : AuthorizationHandler<OwnPortfolio>
     {
         protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, OwnPortfolio requirement)
         {
@@ -36,9 +37,11 @@ public sealed class OwnPortfolio : IAuthorizationRequirement
             if (context.Resource is not HttpContext http || context.User.Identity?.IsAuthenticated != true)
                 return;
 
-            var user = context.User.GetCurrentUser();
-            var portfolios = await catalog.GetPortfoliosAsync(user.UserId);
-            var portfolio = portfolios.FirstOrDefault(p => p.Id == user.PortfolioId);
+            if (await userSettings.GetAsync() is not { } settings)
+                return;
+
+            var portfolios = await catalog.GetPortfoliosAsync(context.User.GetCurrentUser().UserId);
+            var portfolio = portfolios.FirstOrDefault(p => p.Id == settings.PortfolioId);
             if (portfolio is null)
                 return;
 
@@ -50,7 +53,8 @@ public sealed class OwnPortfolio : IAuthorizationRequirement
 
     public static IServiceCollection AddPolicy(IServiceCollection services)
     {
-        services.AddSingleton<IAuthorizationHandler, Handler>();
+        // Scoped, for IUserSettings. The authorization service and handler provider are transient, resolved per request.
+        services.AddScoped<IAuthorizationHandler, Handler>();
         services.AddAuthorizationBuilder().AddPolicy(PolicyName, policy => policy
             .RequireAuthenticatedUser()
             .AddRequirements(new OwnPortfolio()));

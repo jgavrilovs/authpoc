@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using SessionPoc.Session;
+using SessionPoc.Settings;
 using SessionPoc.Tests.Support;
 using StackExchange.Redis;
 
@@ -29,7 +30,7 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
     private async Task<AuthenticationTicket> StoredTicketAsync(string key) =>
         TicketSerializer.Default.Deserialize((byte[])(await _redis.GetDatabase().StringGetAsync(SessionDefaults.TicketKeyPrefix + key))!)!;
 
-    private async Task<CurrentUser> StoredUserAsync(string key) => (await StoredTicketAsync(key)).Principal.GetCurrentUser();
+    private async Task<UserSettings> StoredSettingsAsync(string key) => TicketUserSettings.FromClaims((await StoredTicketAsync(key)).Principal)!;
 
     private int TicketKeyCount() =>
         _redis.GetServers().First().Keys(pattern: SessionDefaults.TicketKeyPrefix + "*").Count();
@@ -68,9 +69,9 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         var page = await client.GetStringAsync("/companies", Ct);
         Assert.Contains("Automotive", page);
         Assert.Equal(key, legacy.SessionKeyOf(legacy.AuthCookie!));
-        var user = await StoredUserAsync(key);
-        Assert.Equal(2, user.PortfolioId);
-        Assert.Equal(UserMode.Simple, user.Mode);
+        var settings = await StoredSettingsAsync(key);
+        Assert.Equal(2, settings.PortfolioId);
+        Assert.Equal(UserMode.Simple, settings.Mode);
     }
 
     [Fact]
@@ -87,9 +88,9 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         var page = await client.GetStringAsync("/companies", Ct);
         Assert.Contains("Advanced", page);
         Assert.Equal(key, legacy.SessionKeyOf(legacy.AuthCookie!));
-        var user = await StoredUserAsync(key);
-        Assert.Equal(UserMode.Advanced, user.Mode);
-        Assert.Equal(1, user.PortfolioId);
+        var settings = await StoredSettingsAsync(key);
+        Assert.Equal(UserMode.Advanced, settings.Mode);
+        Assert.Equal(1, settings.PortfolioId);
     }
 
     [Fact]
@@ -139,7 +140,7 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.BadRequest, form.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, api.StatusCode);
-        Assert.Equal(before.Principal.GetCurrentUser(), await StoredUserAsync(key));
+        Assert.Equal(TicketUserSettings.FromClaims(before.Principal), await StoredSettingsAsync(key));
     }
 
     [Theory]
@@ -151,7 +152,7 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
     {
         await using var legacy = new LegacyFactory(infra);
         var key = legacy.SessionKeyOf(await legacy.SignInAsync());
-        var before = await StoredUserAsync(key);
+        var before = await StoredSettingsAsync(key);
         using var client = legacy.CreateHttpsClient();
 
         var form = await PostFormAsync(client, "/settings/mode", new() { ["mode"] = mode });
@@ -161,7 +162,7 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, form.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, api.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, number.StatusCode);
-        Assert.Equal(before, await StoredUserAsync(key));
+        Assert.Equal(before, await StoredSettingsAsync(key));
     }
 
     [Theory]
@@ -206,13 +207,13 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
     {
         await using var legacy = new LegacyFactory(infra);
         var key = legacy.SessionKeyOf(await legacy.SignInAsync());
-        var before = await StoredUserAsync(key);
+        var before = await StoredSettingsAsync(key);
         using var client = legacy.CreateHttpsClient();
 
         var response = await PostFormAsync(client, url, new() { [field] = value }, withToken: false);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(before, await StoredUserAsync(key));
+        Assert.Equal(before, await StoredSettingsAsync(key));
     }
 
     [Fact]

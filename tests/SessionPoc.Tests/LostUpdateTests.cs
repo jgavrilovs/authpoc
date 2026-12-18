@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Authentication;
 using SessionPoc.Session;
+using SessionPoc.Settings;
 using SessionPoc.Tests.Support;
 using StackExchange.Redis;
 
@@ -24,9 +25,9 @@ public sealed class LostUpdateTests(InfraFixture infra) : IAsyncLifetime
 
     public async ValueTask DisposeAsync() => await _redis.DisposeAsync();
 
-    private async Task<CurrentUser> StoredUserAsync(string key) =>
-        TicketSerializer.Default.Deserialize((byte[])(await _redis.GetDatabase().StringGetAsync(SessionDefaults.TicketKeyPrefix + key))!)!
-            .Principal.GetCurrentUser();
+    private async Task<UserSettings> StoredSettingsAsync(string key) =>
+        TicketUserSettings.FromClaims(TicketSerializer.Default.Deserialize(
+            (byte[])(await _redis.GetDatabase().StringGetAsync(SessionDefaults.TicketKeyPrefix + key))!)!.Principal)!;
 
     /// <summary>Starts request B with the gate header and returns once B has read its ticket. B then waits for Release.</summary>
     private static async Task<Task<HttpResponseMessage>> StartHeldAsync(LegacyFactory legacy, HttpClient client, HttpRequestMessage request)
@@ -58,11 +59,11 @@ public sealed class LostUpdateTests(InfraFixture infra) : IAsyncLifetime
         var b = await StartHeldAsync(legacy, client, new HttpRequestMessage(HttpMethod.Get, "/companies"));
         var a = await ChangePortfolioAsync(client, 2);
         Assert.Equal(HttpStatusCode.NoContent, a.StatusCode);
-        Assert.Equal(2, (await StoredUserAsync(key)).PortfolioId);
+        Assert.Equal(2, (await StoredSettingsAsync(key)).PortfolioId);
         var bResponse = await ReleaseAsync(legacy, b);
 
         Assert.Equal(HttpStatusCode.OK, bResponse.StatusCode);
-        var portfolio = (await StoredUserAsync(key)).PortfolioId;
+        var portfolio = (await StoredSettingsAsync(key)).PortfolioId;
         Assert.True(portfolio == 2,
             $"Lost update: Redis says portfolio {portfolio}, expected 2. Request B read the ticket before the change; " +
             $"its renewal wrote that old copy back and put portfolio {portfolio} back.");
@@ -81,15 +82,15 @@ public sealed class LostUpdateTests(InfraFixture infra) : IAsyncLifetime
         });
         var a = await ChangePortfolioAsync(client, 2);
         Assert.Equal(HttpStatusCode.NoContent, a.StatusCode);
-        Assert.Equal(2, (await StoredUserAsync(key)).PortfolioId);
+        Assert.Equal(2, (await StoredSettingsAsync(key)).PortfolioId);
         var bResponse = await ReleaseAsync(legacy, b);
 
         Assert.Equal(HttpStatusCode.NoContent, bResponse.StatusCode);
-        var user = await StoredUserAsync(key);
-        Assert.Equal(UserMode.Advanced, user.Mode);
-        Assert.True(user.PortfolioId == 2,
-            $"Lost update: Redis says portfolio {user.PortfolioId}, expected 2. Request B read the ticket before the change; " +
-            $"its mode change wrote the whole ticket from that old copy and put portfolio {user.PortfolioId} back.");
+        var settings = await StoredSettingsAsync(key);
+        Assert.Equal(UserMode.Advanced, settings.Mode);
+        Assert.True(settings.PortfolioId == 2,
+            $"Lost update: Redis says portfolio {settings.PortfolioId}, expected 2. Request B read the ticket before the change; " +
+            $"its mode change wrote the whole ticket from that old copy and put portfolio {settings.PortfolioId} back.");
     }
 
     [Fact]
@@ -102,10 +103,10 @@ public sealed class LostUpdateTests(InfraFixture infra) : IAsyncLifetime
         var b = await StartHeldAsync(legacy, client, new HttpRequestMessage(HttpMethod.Get, "/companies"));
         var a = await ChangePortfolioAsync(client, 2);
         Assert.Equal(HttpStatusCode.NoContent, a.StatusCode);
-        Assert.Equal(2, (await StoredUserAsync(key)).PortfolioId);
+        Assert.Equal(2, (await StoredSettingsAsync(key)).PortfolioId);
         var bResponse = await ReleaseAsync(legacy, b);
 
         Assert.Equal(HttpStatusCode.OK, bResponse.StatusCode);
-        Assert.Equal(2, (await StoredUserAsync(key)).PortfolioId);
+        Assert.Equal(2, (await StoredSettingsAsync(key)).PortfolioId);
     }
 }

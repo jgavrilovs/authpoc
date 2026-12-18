@@ -15,6 +15,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SessionPoc.Legacy.Controllers;
 using SessionPoc.Session;
+using SessionPoc.Settings;
 
 namespace SessionPoc.Tests.Support;
 
@@ -23,9 +24,11 @@ namespace SessionPoc.Tests.Support;
 /// at https://idp.test (see <see cref="StartLoginAsync"/>). Adds POST /_test/signin, which signs in staff:anna
 /// (portfolio 1 unless ?portfolio= says otherwise, mode Simple). Clients share one cookie jar, <see cref="Cookies"/>.
 /// Pass apiAddress to point the /api proxy at a running Portal.Api, and webRoot to serve static files from another folder.
+/// storage sets Settings:Storage (see <see cref="ApiFactory"/> for why it beats an environment variable).
 /// A request with the <see cref="RequestGate.Header"/> header is held by <see cref="Gate"/> once it has read its ticket.
 /// </summary>
-public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null, string? apiAddress = null, string? webRoot = null)
+public sealed class LegacyFactory(
+    InfraFixture infra, TimeProvider? time = null, string? apiAddress = null, string? webRoot = null, string storage = "Ticket")
     : WebApplicationFactory<HomeController>
 {
     public static readonly Uri Origin = new("https://localhost");
@@ -43,6 +46,7 @@ public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null,
         builder.ConfigureLogging(logging => logging.ClearProviders());
         builder.UseSetting("ConnectionStrings:Redis", infra.RedisConnectionString);
         builder.UseSetting("ConnectionStrings:Portal", infra.PostgresConnectionString);
+        builder.UseSetting("Settings:Storage", storage);
         if (apiAddress is not null)
             builder.UseSetting("ReverseProxy:Clusters:api:Destinations:portal-api:Address", apiAddress);
 
@@ -118,8 +122,10 @@ public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null,
                     return;
                 }
                 var portfolio = int.TryParse(context.Request.Query["portfolio"], out var id) ? id : 1;
-                var anna = new CurrentUser("staff:anna", "Anna Berg", "staff", portfolio, UserMode.Simple);
-                await context.SignInAsync(SessionDefaults.Scheme, anna.ToPrincipal());
+                var anna = new CurrentUser("staff:anna", "Anna Berg", "staff");
+                var settingsClaims = await context.RequestServices.GetRequiredService<IUserSettings>()
+                    .CreateAtLoginAsync(anna.UserId, portfolio);
+                await context.SignInAsync(SessionDefaults.Scheme, anna.ToPrincipal(settingsClaims));
             });
             next(app);
         };

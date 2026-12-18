@@ -2,11 +2,12 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SessionPoc.Catalog;
 using SessionPoc.Session;
+using SessionPoc.Settings;
 
 namespace SessionPoc.Legacy.Controllers;
 
 public sealed record CompaniesPage(
-    CurrentUser User,
+    UserMode Mode,
     Portfolio Portfolio,
     IReadOnlyList<Portfolio> Portfolios,
     string? Query,
@@ -19,7 +20,7 @@ public sealed record CompaniesPage(
 // 403 with a normal page. Every action runs the OwnPortfolio policy itself (ForbiddenPageAsync) instead of using it as
 // an [Authorize] attribute, because an authorization failure has no view to render.
 [Authorize]
-public sealed class CompaniesController(CompanyCatalog catalog, IAuthorizationService authorization) : Controller
+public sealed class CompaniesController(CompanyCatalog catalog, IAuthorizationService authorization, IUserSettings userSettings) : Controller
 {
     public const int MaxSuggestionLength = 200;
 
@@ -62,6 +63,8 @@ public sealed class CompaniesController(CompanyCatalog catalog, IAuthorizationSe
     {
         var portfolio = OwnPortfolio.Get(HttpContext);
         var companies = await catalog.SearchAsync(portfolio.Id, q);
-        return View("Index", new CompaniesPage(User.GetCurrentUser(), portfolio, OwnPortfolio.GetAll(HttpContext), q, companies, suggestion, error, sent));
+        // The OwnPortfolio policy has succeeded, so the user has settings.
+        var mode = (await userSettings.GetAsync())!.Mode;
+        return View("Index", new CompaniesPage(mode, portfolio, OwnPortfolio.GetAll(HttpContext), q, companies, suggestion, error, sent));
     }
 }

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using SessionPoc.Catalog;
 using SessionPoc.Session;
+using SessionPoc.Settings;
 
 namespace SessionPoc.Legacy.Auth;
 
@@ -62,7 +63,10 @@ public static class OidcLogins
         return auth;
     }
 
-    /// <summary>Replaces Keycloak's principal with the portal user: first portfolio by id, mode Simple.</summary>
+    /// <summary>
+    /// Replaces Keycloak's principal with the portal user. The settings storage starts the user on the first portfolio
+    /// by id, mode Simple, and says which claims the ticket carries for that.
+    /// </summary>
     private static async Task ReplaceWithPortalUserAsync(TokenValidatedContext context)
     {
         var idToken = context.Principal!;
@@ -80,8 +84,10 @@ public static class OidcLogins
             return;
         }
 
-        var user = new CurrentUser(userId, idToken.FindFirstValue("name") ?? username, context.Scheme.Name, portfolio.Id, UserMode.Simple);
-        context.Principal = user.ToPrincipal();
+        var user = new CurrentUser(userId, idToken.FindFirstValue("name") ?? username, context.Scheme.Name);
+        var settingsClaims = await context.HttpContext.RequestServices.GetRequiredService<IUserSettings>()
+            .CreateAtLoginAsync(userId, portfolio.Id);
+        context.Principal = user.ToPrincipal(settingsClaims);
     }
 
     /// <summary>

@@ -20,7 +20,7 @@
             <div class="switch-options" role="group" aria-labelledby="mode-label">
                 @foreach (var mode in Enum.GetValues<UserMode>())
                 {
-                    <button type="submit" name="mode" value="@mode" aria-pressed="@(mode == Model.User.Mode ? "true" : "false")">@mode</button>
+                    <button type="submit" name="mode" value="@mode" aria-pressed="@(mode == Model.Mode ? "true" : "false")">@mode</button>
                 }
             </div>
         </form>
