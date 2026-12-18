@@ -147,7 +147,7 @@ In this lab Keycloak does even more (checked with `curl`, Keycloak 26.8): after 
 
 How Stage 4 removes the race (`src/Legacy.Mvc/Auth/TokenRefresher.cs`):
 
-- **The lock.** A request that needs a refresh first takes a lock in Redis, `auth:tokens-lock:{sessionKey}`, with `SET NX` and a random value. Only one request of the session gets it. The lock expires by itself after 15 seconds, so a crashed request cannot block the session for long. The token request gives up after 10 seconds, so a live request always finishes before its lock expires. To release the lock, a Lua script deletes it only if it still holds the request's own value.
+- **The lock.** A request that needs a refresh first takes a lock in Redis, `auth:tokens-lock:{sessionKey}`, with `SET NX` and a random value. Only one request of the session gets it. The lock expires by itself after 15 seconds, so a crashed request cannot block the session for long. The token request gives up after 10 seconds, so a live request normally finishes before its lock expires. To release the lock, a Lua script deletes it only if it still holds the request's own value.
 - **The re-check.** With the lock, the request reads the tokens again. Another request may have refreshed while this one waited for the lock. Then the tokens are fresh, and it uses them without a refresh.
 - **The waiters.** A request that does not get the lock waits a little (50 ms) and reads the tokens again. It stops when the tokens are fresh, or takes the lock when it is free, or gives up after 15 seconds and answers 502.
 
@@ -157,7 +157,7 @@ What happens after a refresh:
 
 - **Success.** The new tokens replace the old ones in Redis. The key keeps its time to live. If Keycloak sends no new refresh or ID token, the old one is kept. The call goes on to Portal.Api with `Authorization: Bearer` and the new access token. (Portal.Api ignores it; a real API behind the proxy would use it.)
 - **`invalid_grant`.** The session ends: the ticket and the tokens leave Redis, the cookie is deleted, and the call answers 401. It does not reach Portal.Api.
-- **Any other error** (Keycloak down, timeout). The call answers 502. The session stays, and the next call tries again.
+- **Any other error** (Keycloak down, timeout). The call answers 502. The session stays, and the next call tries again. After a timeout this can still end the session: Keycloak may have used the old refresh token already, and then the next try gets `invalid_grant`.
 - **Logout during a refresh.** The new tokens are written only if the token key still exists. A refresh cannot bring back the tokens of a session that has logged out.
 
 ## The lost update
