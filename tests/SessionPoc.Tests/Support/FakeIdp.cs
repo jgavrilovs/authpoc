@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -14,6 +15,8 @@ namespace SessionPoc.Tests.Support;
 /// endpoint (the OIDC handler's backchannel) that answers with an id token for <see cref="NextUser"/>, an access token and
 /// a refresh token. Every response has new token values, so a test can look for exactly those (see <see cref="LastIssued"/>).
 /// The browser side is never contacted: tests read state and nonce from the authorize redirect and post the callback.
+/// The refresh grant works like Keycloak with one-time refresh tokens: each refresh token is accepted once and replaced
+/// by a new one; a used or unknown one gets invalid_grant. A refresh response has no id token.
 /// </summary>
 public sealed class FakeIdp : HttpMessageHandler
 {
@@ -31,8 +34,19 @@ public sealed class FakeIdp : HttpMessageHandler
     /// <summary>Lifetime of the access token, sent as expires_in.</summary>
     public const int ExpiresIn = 300;
 
-    /// <summary>The tokens of the last token response.</summary>
+    /// <summary>The tokens of the last token response. After a refresh, IdToken is still the login's.</summary>
     public (string AccessToken, string RefreshToken, string IdToken)? LastIssued { get; private set; }
+
+    /// <summary>Answers every refresh with invalid_grant, as Keycloak does for a refresh token it no longer accepts.</summary>
+    public bool RejectRefresh { get; set; }
+
+    /// <summary>How many refresh requests came in, accepted or not.</summary>
+    public int RefreshCount => _refreshCount;
+
+    private int _refreshCount;
+
+    // Every refresh token issued, and whether it was used. TryUpdate makes "use once" atomic for parallel requests.
+    private readonly ConcurrentDictionary<string, bool> _refreshTokens = new();
 
     public OpenIdConnectConfiguration CreateConfiguration()
     {
@@ -47,13 +61,18 @@ public sealed class FakeIdp : HttpMessageHandler
         return configuration;
     }
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (request.RequestUri!.AbsolutePath != "/token" || NextUser is not { } user)
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        if (request.RequestUri!.AbsolutePath != "/token")
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        var form = QueryHelpers.ParseQuery(await request.Content!.ReadAsStringAsync(cancellationToken));
+        if (form["grant_type"] == "refresh_token")
+            return Refresh(form);
+        if (NextUser is not { } user)
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
 
         var accessToken = "fake-access-" + Guid.NewGuid();
-        var refreshToken = "fake-refresh-" + Guid.NewGuid();
+        var refreshToken = NewRefreshToken();
         var idToken = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = Origin,
@@ -71,13 +90,37 @@ public sealed class FakeIdp : HttpMessageHandler
             },
         });
         LastIssued = (accessToken, refreshToken, idToken);
-        var body = JsonSerializer.Serialize(new
+        return Json(HttpStatusCode.OK, new
         {
             access_token = accessToken, token_type = "Bearer", expires_in = ExpiresIn, refresh_token = refreshToken, id_token = idToken,
         });
-        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+    }
+
+    private HttpResponseMessage Refresh(Dictionary<string, Microsoft.Extensions.Primitives.StringValues> form)
+    {
+        Interlocked.Increment(ref _refreshCount);
+        var used = form["refresh_token"].ToString();
+        if (form["client_id"] != ClientId || RejectRefresh || !_refreshTokens.TryUpdate(used, true, false))
+            return Json(HttpStatusCode.BadRequest, new { error = "invalid_grant" });
+
+        var accessToken = "fake-access-" + Guid.NewGuid();
+        var refreshToken = NewRefreshToken();
+        LastIssued = (accessToken, refreshToken, LastIssued!.Value.IdToken);
+        return Json(HttpStatusCode.OK, new
         {
-            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            access_token = accessToken, token_type = "Bearer", expires_in = ExpiresIn, refresh_token = refreshToken,
         });
     }
+
+    private string NewRefreshToken()
+    {
+        var token = "fake-refresh-" + Guid.NewGuid();
+        _refreshTokens[token] = false;
+        return token;
+    }
+
+    private static HttpResponseMessage Json(HttpStatusCode status, object body) => new(status)
+    {
+        Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
+    };
 }

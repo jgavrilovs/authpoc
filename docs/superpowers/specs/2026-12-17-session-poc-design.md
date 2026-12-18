@@ -100,4 +100,9 @@ Visual style, file layout, test framework, ports other than `https://localhost:7
 
 ## Not yet verified
 
-How Keycloak's `refreshTokenMaxReuse` behaves in practice (Stage 4).
+Nothing open. Verified in Stage 4 with `curl` against Keycloak 26.8.3, staff realm (`revokeRefreshToken`
+on, `refreshTokenMaxReuse` 0, code flow with PKCE): the first refresh with a refresh token answers 200 with a
+new refresh token. A second refresh with the same old token answers 400 `invalid_grant` ("Maximum allowed
+refresh token reuse exceeded"). After that, the new refresh token from the first call is rejected too: 400
+`invalid_grant` ("Session doesn't have required client"). Without the reuse, the new refresh token works.
+So a reused refresh token ends the login for that client, not only the one request.

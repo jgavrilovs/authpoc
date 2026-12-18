@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
@@ -45,6 +46,7 @@ builder.Services.AddAuthentication().AddOidcLogins(builder.Configuration);
 builder.Services.AddAuthorization();
 builder.Services.AddUserSettings(builder.Configuration);
 builder.Services.AddControllersWithViews(options => options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
+builder.Services.AddSingleton<TokenRefresher>();
 builder.Services.AddReverseProxy().LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
 // The SPA's index.html names its hashed assets, so a browser must check for a new one after every rebuild.
 // Read by UseStaticFiles and by the SPA fallback below (both take StaticFileOptions from DI), and the fallback
@@ -67,8 +69,48 @@ app.UseAuthorization();
 
 app.MapControllers();
 // No authorization policy on the proxy route: Portal.Api answers 401 itself.
-app.MapReverseProxy();
+// The custom pipeline replaces YARP's default one, so the default steps are added back after the token step.
+app.MapReverseProxy(proxy =>
+{
+    proxy.Use(EnsureFreshTokenAsync);
+    proxy.UseSessionAffinity();
+    proxy.UseLoadBalancing();
+    proxy.UsePassiveHealthChecks();
+});
 // Only paths that do not look like a file: a missing /app/assets/*.js is a 404, not index.html served as script.
 app.MapFallbackToFile("/app/{**path:nonfile}", "app/index.html");
 
 app.Run();
+
+// Before a signed-in request is proxied: refresh the access token if it is about to expire (one refresh per session at
+// a time, see TokenRefresher), then send it as Authorization: Bearer. Portal.Api ignores it; a real downstream API
+// would use it. A signed-out request, or a session without tokens, is proxied untouched.
+static async Task EnsureFreshTokenAsync(HttpContext context, Func<Task> next)
+{
+    var auth = await context.AuthenticateAsync(SessionDefaults.Scheme);
+    if (!auth.Succeeded)
+    {
+        await next();
+        return;
+    }
+
+    var refresher = context.RequestServices.GetRequiredService<TokenRefresher>();
+    var result = await refresher.EnsureFreshAsync(
+        SessionInfo.KeyOf(auth.Properties!), auth.Principal!.GetCurrentUser().Idp, context.RequestAborted);
+    switch (result.Outcome)
+    {
+        case TokenRefresher.Outcome.InvalidGrant:
+            // The IdP has ended the login: end the session too (the ticket and the tokens leave Redis; the response
+            // deletes the cookie, and this request no longer renews the session).
+            await context.SignOutAsync(SessionDefaults.Scheme);
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        case TokenRefresher.Outcome.Failed:
+            // The session is kept: the next request tries again.
+            context.Response.StatusCode = StatusCodes.Status502BadGateway;
+            return;
+    }
+    if (result.Tokens is { } tokens)
+        context.Request.Headers.Authorization = "Bearer " + tokens.AccessToken;
+    await next();
+}

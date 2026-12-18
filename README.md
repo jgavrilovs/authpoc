@@ -2,14 +2,14 @@
 
 A local learning lab about login sessions. It mimics a portal in the middle of a migration: an old server-rendered site (Legacy.Mvc) and a new React app (SPA) that share one login session.
 
-This is Stage 3 of 6. Stage 1 built the skeleton: two logins, one shared cookie, and the session stored in Redis. Stage 2 let the user change portfolio and mode, stored them the naive way (as claims in the session ticket), and showed with tests that a change can be lost. Stage 3 fixes that: portfolio and mode move out of the ticket into Postgres, with a versioned copy in Redis. The ticket is not written again after login (only the normal renewal still writes it). The Stage 2 way is still there, bug included, so you can compare the two.
+This is Stage 4 of 6. Stage 1 built the skeleton: two logins, one shared cookie, and the session stored in Redis. Stage 2 let the user change portfolio and mode, stored them the naive way (as claims in the session ticket), and showed with tests that a change can be lost. Stage 3 fixes that: portfolio and mode move out of the ticket into Postgres, with a versioned copy in Redis. The ticket is not written again after login (only the normal renewal still writes it). The Stage 2 way is still there, bug included, so you can compare the two. Stage 4 keeps the tokens from Keycloak in Redis, beside the session (never in the ticket or the cookie). Before Legacy.Mvc sends an `/api/*` call on to Portal.Api, it refreshes the access token if it is about to expire, and only one request per session refreshes at a time.
 
 ```
 Browser ──► Legacy.Mvc  https://localhost:7443   logins, session renewal, legacy pages, SPA files
                 │
                 └─ /api/* ──► Portal.Api  http://localhost:7081   reads the session, never writes it
 
-Redis: the session ticket, the settings cache   Postgres: companies, suggestions, user settings   Keycloak: the two logins
+Redis: the session ticket, the tokens, the settings cache   Postgres: companies, suggestions, user settings   Keycloak: the two logins
 ```
 
 Only Legacy.Mvc is opened in the browser. It also serves the SPA at `/app/`.
@@ -125,6 +125,41 @@ Since Stage 3 this is true only with `Settings__Storage=Ticket` (see "Settings s
 5. Log out and sign in again. You get back the portfolio and mode you chose. (In Stage 2 a login always started on the first portfolio, Simple.)
 6. Run both apps with `Settings__Storage=Ticket` and sign in again. The strip has no settings version, and the Stage 2 behaviour is back.
 
+## What to try in Stage 4
+
+1. Sign in as `anna` (Staff). The session strip has one more item: "Token expires at". Keycloak gives an access token for 60 seconds.
+2. Use the Explorer (`/app/`) for a minute or more. Its calls go through `/api/*`. When the token has less than 30 seconds left, the next call refreshes it, and "Token expires at" moves forward. (The legacy pages do not call `/api/*`, so they do not refresh the token. They only show the time.)
+3. Look at the token key in Redis (see "Look at the tokens" below). It has the same time to live as the ticket. It goes away when you log out.
+4. Log out. Keycloak no longer asks you to confirm.
+
+## The refresh race
+
+Keycloak now gives **one-time refresh tokens**. A refresh token works once. The answer has a new refresh token, and the old one is dead.
+
+The SPA often sends several calls at the same time. Without care, this goes wrong when the access token is about to expire:
+
+1. Requests A and B arrive at the same time. Both read the tokens from Redis. Both see the same refresh token, R0.
+2. A sends R0 to Keycloak and gets new tokens with refresh token R1.
+3. B sends R0 to Keycloak too. R0 was already used, so Keycloak answers `invalid_grant`.
+4. Legacy.Mvc must treat `invalid_grant` as "the login has ended": it signs the user out. The user did nothing wrong, but is logged out.
+
+In this lab Keycloak does even more (checked with `curl`, Keycloak 26.8): after the second use of R0 it also rejects R1, with "Session doesn't have required client". So step 4 would happen even if A's tokens were kept.
+
+How Stage 4 removes the race (`src/Legacy.Mvc/Auth/TokenRefresher.cs`):
+
+- **The lock.** A request that needs a refresh first takes a lock in Redis, `auth:tokens-lock:{sessionKey}`, with `SET NX` and a random value. Only one request of the session gets it. The lock expires by itself after 15 seconds, so a crashed request cannot block the session for long. The token request gives up after 10 seconds, so a live request always finishes before its lock expires. To release the lock, a Lua script deletes it only if it still holds the request's own value.
+- **The re-check.** With the lock, the request reads the tokens again. Another request may have refreshed while this one waited for the lock. Then the tokens are fresh, and it uses them without a refresh.
+- **The waiters.** A request that does not get the lock waits a little (50 ms) and reads the tokens again. It stops when the tokens are fresh, or takes the lock when it is free, or gives up after 15 seconds and answers 502.
+
+So the old refresh token is sent to Keycloak only once. `TokenRefreshTests.Parallel_requests_with_an_expiring_token_refresh_exactly_once` sends 20 calls at the same time with an expiring token: all answer 200, and the fake Keycloak sees exactly one refresh. Without the lock, the same test fails: the calls answer 401 and the session is gone.
+
+What happens after a refresh:
+
+- **Success.** The new tokens replace the old ones in Redis. The key keeps its time to live. If Keycloak sends no new refresh or ID token, the old one is kept. The call goes on to Portal.Api with `Authorization: Bearer` and the new access token. (Portal.Api ignores it; a real API behind the proxy would use it.)
+- **`invalid_grant`.** The session ends: the ticket and the tokens leave Redis, the cookie is deleted, and the call answers 401. It does not reach Portal.Api.
+- **Any other error** (Keycloak down, timeout). The call answers 502. The session stays, and the next call tries again.
+- **Logout during a refresh.** The new tokens are written only if the token key still exists. A refresh cannot bring back the tokens of a session that has logged out.
+
 ## The lost update
 
 Two requests of one session can overlap: two tabs, or the SPA and a legacy page at the same time. Each request reads the ticket from Redis once, at the start. A request that writes the ticket later writes the copy it read. It does not read again. So a request that started before a change can write the old values back.
@@ -203,6 +238,32 @@ docker compose exec redis redis-cli TTL auth:ticket:PASTE_KEY_HERE
 
 The value is the ticket: user id, name, idp and times (with `Settings__Storage=Ticket` also portfolio and mode). It holds no access, refresh or ID token.
 
+## Look at the tokens
+
+The tokens of a session are in a Redis hash under the same key as the ticket, with the prefix `auth:tokens:`. The commands below show the field names, the length of each token and the time to live. They do not print the tokens themselves. Do not paste tokens into chats or tickets.
+
+```
+docker compose exec redis redis-cli --scan --pattern 'auth:tokens:*'
+```
+
+```
+docker compose exec redis redis-cli HKEYS auth:tokens:PASTE_KEY_HERE
+```
+
+```
+docker compose exec redis redis-cli HSTRLEN auth:tokens:PASTE_KEY_HERE refresh_token
+```
+
+```
+docker compose exec redis redis-cli TTL auth:tokens:PASTE_KEY_HERE
+```
+
+```
+docker compose exec redis redis-cli HGET auth:tokens:PASTE_KEY_HERE access_expires_at
+```
+
+The time to live is the same as the ticket's. `access_expires_at` is not secret; it is what the strip shows.
+
 ## Look at the settings
 
 The settings row in Postgres, the truth:
@@ -255,14 +316,15 @@ dotnet test --filter-not-trait "Category=Race"
 
 - `docker compose down` removes everything, including the Data Protection keys that protect the cookie. Restart both apps after `docker compose up` again (until you do, sign-in fails), and sign in again.
 - On the request that renews the session, the legacy page still shows the old times. The page is drawn from the ticket as it was read, before the renewal is written. The next request shows the new times.
-- Keycloak asks you to confirm logout until Stage 4.
+- Logout does not ask you to confirm any more. Legacy.Mvc sends the ID token to Keycloak as `id_token_hint`. A session without tokens (only the tests make one) still sends `client_id`, and Keycloak then asks.
+- A token refresh is not stopped when the browser cancels the call. Keycloak may already have used up the old refresh token, so the new one must still be stored.
 
 ## Stages
 
 1. Skeleton: logins, shared cookie, Redis ticket store, sliding expiration, pages.
 2. Reproduce: settings as ticket claims, and failing lost-update tests.
-3. Fix settings: Postgres as truth, versioned Redis cache, immutable ticket. **(current)**
-4. Tokens: stored apart from the ticket, single refresh, one-time refresh tokens.
+3. Fix settings: Postgres as truth, versioned Redis cache, immutable ticket.
+4. Tokens: stored apart from the ticket, single refresh, one-time refresh tokens. **(current)**
 5. Stale tab guard: compare the rendered portfolio with the current one.
 6. SPA hygiene: 401/403 handling, required CSRF header, `__Host-` cookie.
 

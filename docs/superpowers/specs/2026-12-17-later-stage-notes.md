@@ -35,13 +35,16 @@ Findings from the Stage 1 final review that the later plans must account for.
 
 ## Stage 4
 
-- The session key does not exist yet in `OnTokenValidated`. Keep the token response for the
-  request and write it in the cookie's `OnSignedIn`, where the key is set (tried).
-- Delete tokens in `RedisTicketStore.RemoveAsync`; `SigningOut` is too late.
-- Renewing the ticket must extend the token key's lifetime as well.
-- Read the id token before signing out of `Cookies`, or `id_token_hint` will be empty.
-- After `invalid_grant`, sign out and answer 401 without proxying. Signing out also stops that
-  request's own renewal.
+- Done: the session key does not exist yet in `OnTokenValidated`. Keep the token response for the
+  request and write it in the cookie's `OnSignedIn`, where the key is set (tried). (Task 1.)
+- Done: delete tokens in `RedisTicketStore.RemoveAsync`; `SigningOut` is too late. (Task 1.)
+- Done: renewing the ticket must extend the token key's lifetime as well. (Task 1.)
+- Done: read the id token before signing out of `Cookies`, or `id_token_hint` will be empty. (Task 1.)
+- Done: after `invalid_grant`, sign out and answer 401 without proxying. Signing out also stops that
+  request's own renewal. (Task 2: `TokenRefreshTests.Invalid_grant_removes_the_session_and_answers_401`.)
+- Found in Stage 4 (tried with `curl` against Keycloak 26.8): a second use of a refresh token gets
+  `invalid_grant` and also ends the client's session in Keycloak, so the refresh token from the first
+  use is rejected too.
 
 ## Stage 5
 
