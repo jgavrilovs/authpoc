@@ -106,10 +106,10 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         var response = await PutJsonAsync(client, "/api/me/settings/portfolio", new { portfolioId = 2 });
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        var me = JsonDocument.Parse(await client.GetStringAsync("/api/me", Ct)).RootElement;
-        Assert.Equal(2, me.GetProperty("portfolio").GetProperty("id").GetInt32());
-        Assert.Equal("Simple", me.GetProperty("mode").GetString());
-        Assert.Equal(2, me.GetProperty("settingsVersion").GetInt32());
+        var settings = JsonDocument.Parse(await client.GetStringAsync("/api/me/settings", Ct)).RootElement;
+        Assert.Equal(2, settings.GetProperty("portfolio").GetProperty("id").GetInt32());
+        Assert.Equal("Simple", settings.GetProperty("mode").GetString());
+        Assert.Equal(2, settings.GetProperty("version").GetInt32());
         Assert.Equal(new UserSettings(2, UserMode.Simple, 2), await StoredSettingsAsync());
     }
 
@@ -124,10 +124,10 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         var response = await PutJsonAsync(client, "/api/me/settings/mode", new { mode = "Advanced" });
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        var me = JsonDocument.Parse(await client.GetStringAsync("/api/me", Ct)).RootElement;
-        Assert.Equal("Advanced", me.GetProperty("mode").GetString());
-        Assert.Equal(1, me.GetProperty("portfolio").GetProperty("id").GetInt32());
-        Assert.Equal(2, me.GetProperty("settingsVersion").GetInt32());
+        var settings = JsonDocument.Parse(await client.GetStringAsync("/api/me/settings", Ct)).RootElement;
+        Assert.Equal("Advanced", settings.GetProperty("mode").GetString());
+        Assert.Equal(1, settings.GetProperty("portfolio").GetProperty("id").GetInt32());
+        Assert.Equal(2, settings.GetProperty("version").GetInt32());
         Assert.Equal(new UserSettings(1, UserMode.Advanced, 2), await StoredSettingsAsync());
     }
 
@@ -239,16 +239,16 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Me_lists_the_users_portfolios()
+    public async Task Settings_list_the_users_portfolios()
     {
         await using var api = new ApiFactory(infra);
         await using var legacy = new LegacyFactory(infra, apiAddress: StartOnKestrel(api));
         await legacy.SignInAsync();
         using var client = legacy.CreateHttpsClient();
 
-        var me = JsonDocument.Parse(await client.GetStringAsync("/api/me", Ct)).RootElement;
+        var settings = JsonDocument.Parse(await client.GetStringAsync("/api/me/settings", Ct)).RootElement;
 
-        var portfolios = me.GetProperty("portfolios").EnumerateArray().ToArray();
+        var portfolios = settings.GetProperty("portfolios").EnumerateArray().ToArray();
         Assert.Equal(["Retail", "Automotive"], portfolios.Select(p => p.GetProperty("name").GetString()));
         Assert.Equal([1, 2], portfolios.Select(p => p.GetProperty("id").GetInt32()));
     }
@@ -354,19 +354,19 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         using var legacyClient = legacy.CreateHttpsClient();
         using var apiClient = api.CreateHttpsClient();
         // Portal.Api reads first, so its cache holds version 1 before the change.
-        var first = await GetMeFromApiAsync(apiClient, cookie);
-        Assert.Equal(1, first.GetProperty("settingsVersion").GetInt32());
+        var first = await GetSettingsFromApiAsync(apiClient, cookie);
+        Assert.Equal(1, first.GetProperty("version").GetInt32());
 
         await PutJsonAsync(legacyClient, "/api/me/settings/portfolio", new { portfolioId = 2 });
-        var me = await GetMeFromApiAsync(apiClient, cookie);
+        var settings = await GetSettingsFromApiAsync(apiClient, cookie);
 
-        Assert.Equal(2, me.GetProperty("portfolio").GetProperty("id").GetInt32());
-        Assert.Equal(2, me.GetProperty("settingsVersion").GetInt32());
+        Assert.Equal(2, settings.GetProperty("portfolio").GetProperty("id").GetInt32());
+        Assert.Equal(2, settings.GetProperty("version").GetInt32());
     }
 
-    private static async Task<JsonElement> GetMeFromApiAsync(HttpClient client, string cookie)
+    private static async Task<JsonElement> GetSettingsFromApiAsync(HttpClient client, string cookie)
     {
-        var request = new HttpRequestMessage(HttpMethod.Get, "/api/me");
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/me/settings");
         request.Headers.Add("Cookie", $"{SessionDefaults.CookieName}={cookie}");
         var response = await client.SendAsync(request, Ct);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);

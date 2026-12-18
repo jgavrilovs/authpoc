@@ -42,7 +42,9 @@ public sealed class SessionWiringTests(InfraFixture infra)
         var options = sp.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(SessionDefaults.Scheme);
 
         Assert.IsType(storeType, options.SessionStore);
-        Assert.Equal("portal.auth", options.Cookie.Name);
+        Assert.Equal("__Host-portal.auth", options.Cookie.Name);
+        Assert.Equal("/", options.Cookie.Path);
+        Assert.Null(options.Cookie.Domain);
         Assert.Equal(CookieSecurePolicy.Always, options.Cookie.SecurePolicy);
         Assert.True(options.Cookie.HttpOnly);
         Assert.Equal(SameSiteMode.Lax, options.Cookie.SameSite);

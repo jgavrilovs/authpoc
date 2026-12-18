@@ -13,22 +13,27 @@ namespace SessionPoc.Api.Controllers;
 [Route("api/me")]
 public sealed class MeController(IUserSettings userSettings, IConnectionMultiplexer redis) : ControllerBase
 {
+    /// <summary>Who is signed in, and the session. The settings are at <see cref="Settings"/>.</summary>
     [HttpGet]
     public async Task<IActionResult> Get()
     {
         var user = User.GetCurrentUser();
+        var auth = await HttpContext.AuthenticateAsync();
+        return Ok(new { user.Name, user.Idp, Session = await SessionInfo.ReadAsync(auth.Properties!, redis) });
+    }
+
+    /// <summary>The settings, read only. The SPA loads them on every boot. Version is 0 in Ticket storage.</summary>
+    [HttpGet("settings")]
+    public async Task<IActionResult> Settings()
+    {
         // The OwnPortfolio policy has succeeded, so the user has settings.
         var settings = (await userSettings.GetAsync())!;
-        var auth = await HttpContext.AuthenticateAsync();
         return Ok(new
         {
-            user.Name,
-            user.Idp,
             Portfolio = OwnPortfolio.Get(HttpContext),
             Portfolios = OwnPortfolio.GetAll(HttpContext),
             settings.Mode,
-            SettingsVersion = settings.Version,
-            Session = await SessionInfo.ReadAsync(auth.Properties!, redis),
+            settings.Version,
         });
     }
 }

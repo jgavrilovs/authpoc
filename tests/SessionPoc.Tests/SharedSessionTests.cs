@@ -47,12 +47,14 @@ public sealed class SharedSessionTests(InfraFixture infra) : IAsyncLifetime
         using var client = api.CreateHttpsClient();
 
         var response = await GetWithCookieAsync(client, "/api/me", cookie);
+        var settingsResponse = await GetWithCookieAsync(client, "/api/me/settings", cookie);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var me = await JsonAsync(response);
-        Assert.Equal("Anna Berg", me.GetProperty("name").GetString());
-        Assert.Equal("Retail", me.GetProperty("portfolio").GetProperty("name").GetString());
-        Assert.Equal("Simple", me.GetProperty("mode").GetString());
+        Assert.Equal("Anna Berg", (await JsonAsync(response)).GetProperty("name").GetString());
+        Assert.Equal(HttpStatusCode.OK, settingsResponse.StatusCode);
+        var settings = await JsonAsync(settingsResponse);
+        Assert.Equal("Retail", settings.GetProperty("portfolio").GetProperty("name").GetString());
+        Assert.Equal("Simple", settings.GetProperty("mode").GetString());
     }
 
     [Fact]
@@ -65,14 +67,9 @@ public sealed class SharedSessionTests(InfraFixture infra) : IAsyncLifetime
 
         var me = await JsonAsync(await GetWithCookieAsync(client, "/api/me", cookie));
 
-        Assert.Equal(["name", "idp", "portfolio", "portfolios", "mode", "settingsVersion", "session"], PropertyNames(me));
+        // The settings are at /api/me/settings (SpaHygieneTests).
+        Assert.Equal(["name", "idp", "session"], PropertyNames(me));
         Assert.Equal("staff", me.GetProperty("idp").GetString());
-        Assert.Equal(["id", "name"], PropertyNames(me.GetProperty("portfolio")));
-        Assert.Equal(1, me.GetProperty("portfolio").GetProperty("id").GetInt32());
-        Assert.Equal(1, me.GetProperty("settingsVersion").GetInt32());
-        var portfolios = me.GetProperty("portfolios").EnumerateArray().ToArray();
-        Assert.Equal(2, portfolios.Length);
-        Assert.Equal(["id", "name"], PropertyNames(portfolios[0]));
         var session = me.GetProperty("session");
         Assert.Equal(["keyPrefix", "renewedAt", "expiresAt", "tokenExpiresAt"], PropertyNames(session));
         Assert.Equal(legacy.SessionKeyOf(cookie)[..6], session.GetProperty("keyPrefix").GetString());
@@ -101,6 +98,7 @@ public sealed class SharedSessionTests(InfraFixture infra) : IAsyncLifetime
 
     [Theory]
     [InlineData("/api/me")]
+    [InlineData("/api/me/settings")]
     [InlineData("/api/companies")]
     public async Task Portfolio_not_the_users_own_is_403_with_no_redirect(string url)
     {

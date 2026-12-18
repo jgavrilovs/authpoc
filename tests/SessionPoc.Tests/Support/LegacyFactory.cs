@@ -75,8 +75,17 @@ public sealed class LegacyFactory(
         });
     }
 
-    /// <summary>No redirects are followed; cookies go to <see cref="Cookies"/>. https, because the auth cookie is Secure.</summary>
-    public HttpClient CreateHttpsClient() => CreateDefaultClient(Origin, new CookieContainerHandler(Cookies));
+    /// <summary>
+    /// No redirects are followed; cookies go to <see cref="Cookies"/>. https, because the auth cookie is Secure.
+    /// Every request carries the CSRF header, as the SPA's do, unless csrfHeader is false.
+    /// </summary>
+    public HttpClient CreateHttpsClient(bool csrfHeader = true)
+    {
+        var client = CreateDefaultClient(Origin, new CookieContainerHandler(Cookies));
+        if (csrfHeader)
+            client.DefaultRequestHeaders.Add(SessionDefaults.CsrfHeader, "1");
+        return client;
+    }
 
     /// <summary>Signs in through the test endpoint and returns the auth cookie's value.</summary>
     public async Task<string> SignInAsync(int portfolio = 1)

@@ -1,5 +1,7 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, type CompanySearch, type Me, getMe, searchCompanies, setMode, setPortfolio } from "./api";
+import { type FormEvent, type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  ApiError, type CompanySearch, type Me, type Settings, getMe, getSettings, searchCompanies, setMode, setPortfolio,
+} from "./api";
 
 type Results = { query: string } & CompanySearch;
 
@@ -7,11 +9,11 @@ const utcTime = (iso: string) => new Date(iso).toISOString().slice(11, 19) + " U
 
 type Failure = { error: ApiError; query: string };
 
-function Notice({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+function Notice({ error, onRetry, onLeave }: { error: ApiError; onRetry: () => void; onLeave: (e: MouseEvent<HTMLAnchorElement>) => void }) {
   if (error.kind === "forbidden")
     return (
       <p className="notice" data-tone="error" role="alert">
-        This portfolio is no longer yours, so its companies cannot be shown. <a href="/logout">Log out</a> and sign in again.
+        This portfolio is no longer yours, so its companies cannot be shown. <a href="/logout" onClick={onLeave}>Log out</a> and sign in again.
       </p>
     );
   return (
@@ -23,6 +25,7 @@ function Notice({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
   const [results, setResults] = useState<Results | null>(null);
   const [error, setError] = useState<Failure | null>(null);
   /** The portfolio name, when another tab changed the portfolio and the last search moved to it. */
@@ -30,13 +33,16 @@ export function App() {
   const [text, setText] = useState("");
   const [changing, setChanging] = useState(false);
   const latest = useRef(0);
+  /** The settings write in flight, if any. A link that leaves the page waits for it. */
+  const writing = useRef<Promise<void> | null>(null);
 
   // Each run gets a number; a response that is no longer the latest run is dropped.
-  // shown: the portfolio the page shows. Without it (first load, after this page's own change) /api/me is read first.
+  // shown: the portfolio the page shows. Without it (after this page's own change, a retry before the first load)
+  // /api/me/settings is read first.
   const run = useCallback(async (q: string, shown?: number) => {
     const id = ++latest.current;
     try {
-      const portfolioId = shown ?? (await getMe()).portfolio.id;
+      const portfolioId = shown ?? (await getSettings()).portfolio.id;
       if (id !== latest.current) return;
       let found: CompanySearch;
       let changed = false;
@@ -46,15 +52,16 @@ export function App() {
         if (!(e instanceof ApiError && e.kind === "portfolio_changed")) throw e;
         // Another tab changed the portfolio. Read the current one and search again for it.
         changed = true;
-        const fresh = await getMe();
+        const fresh = await getSettings();
         if (id !== latest.current) return;
         found = await searchCompanies(q, fresh.portfolio.id);
       }
       if (id !== latest.current) return;
       // Fetched after the search has answered, not in parallel: only then does /api/me see the renewal the search caused.
-      const current = await getMe();
+      const [current, currentSettings] = await Promise.all([getMe(), getSettings()]);
       if (id !== latest.current) return;
       setMe(current);
+      setSettings(currentSettings);
       setResults({ query: q, ...found });
       setChanged(changed ? found.portfolio.name : null);
       setError(null);
@@ -64,23 +71,48 @@ export function App() {
     }
   }, []);
 
-  useEffect(() => { void run(""); }, [run]);
+  // Every boot starts from the server: the settings, the name and the session are loaded before the first search.
+  // Nothing is kept in localStorage or sessionStorage.
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [first, firstSettings] = await Promise.all([getMe(), getSettings()]);
+        setMe(first);
+        setSettings(firstSettings);
+        void run("", firstSettings.portfolio.id);
+      } catch (e) {
+        setError({ error: e instanceof ApiError ? e : new ApiError("failed"), query: "" });
+      }
+    })();
+  }, [run]);
 
-  const search = (q: string) => { setText(q); void run(q, me?.portfolio.id); };
-  // Send the change, then run the current search again. With no portfolio given, the run reads /api/me first, so this
-  // page's own change is not taken for a change in another tab.
+  const search = (q: string) => { setText(q); void run(q, settings?.portfolio.id); };
+  // Send the change, then run the current search again. With no portfolio given, the run reads the settings first, so
+  // this page's own change is not taken for a change in another tab.
   const change = async (send: () => Promise<void>) => {
     const q = results?.query ?? "";
     setChanging(true);
+    const write = send();
+    writing.current = write;
     try {
-      await send();
+      await write;
     } catch (e) {
       setError({ error: e instanceof ApiError ? e : new ApiError("failed"), query: q });
-      setChanging(false);
       return;
+    } finally {
+      writing.current = null;
+      setChanging(false);
     }
-    setChanging(false);
     void run(q);
+  };
+  // A link that leaves the SPA, clicked while a settings write is in flight: wait for the write (it may fail), then go.
+  // So the next page never loads before the write has landed. With no write in flight the browser follows the link.
+  const leave = (e: MouseEvent<HTMLAnchorElement>) => {
+    const write = writing.current;
+    if (!write) return;
+    e.preventDefault();
+    const href = e.currentTarget.href;
+    void write.catch(() => {}).then(() => location.assign(href));
   };
   const submit = (e: FormEvent) => { e.preventDefault(); search(text); };
 
@@ -91,24 +123,24 @@ export function App() {
   return (
     <>
       <header className="topbar">
-        <a className="brand" href="/">Portfolio Desk</a>
+        <a className="brand" href="/" onClick={leave}>Portfolio Desk</a>
         <span className="badge">SPA</span>
         {me && (
           <>
             <nav className="topbar-nav" aria-label="Main">
-              <a href="/companies">Companies</a>
-              <a href="/app/" aria-current="page">Explorer</a>
+              <a href="/companies" onClick={leave}>Companies</a>
+              <a href="/app/" aria-current="page" onClick={leave}>Explorer</a>
             </nav>
             <div className="topbar-user">
               <span>{me.name} <span className="muted">{me.idp === "staff" ? "staff" : "customer"}</span></span>
-              <a className="button" data-variant="quiet" href="/logout">Log out</a>
+              <a className="button" data-variant="quiet" href="/logout" onClick={leave}>Log out</a>
             </div>
           </>
         )}
       </header>
 
       <main className="page">
-        {me && (
+        {me && settings && (
           <>
             <div className="page-head">
               <h1>Companies</h1>
@@ -116,8 +148,8 @@ export function App() {
                 <div className="switch">
                   <span className="switch-label muted" id="portfolio-label">Portfolio</span>
                   <div className="switch-options" role="group" aria-labelledby="portfolio-label">
-                    {me.portfolios.map((p) => (
-                      <button key={p.id} type="button" aria-pressed={p.id === me.portfolio.id} disabled={changing}
+                    {settings.portfolios.map((p) => (
+                      <button key={p.id} type="button" aria-pressed={p.id === settings.portfolio.id} disabled={changing}
                         onClick={() => void change(() => setPortfolio(p.id))}>{p.name}</button>
                     ))}
                   </div>
@@ -126,7 +158,7 @@ export function App() {
                   <span className="switch-label muted" id="mode-label">Mode</span>
                   <div className="switch-options" role="group" aria-labelledby="mode-label">
                     {["Simple", "Advanced"].map((m) => (
-                      <button key={m} type="button" aria-pressed={m === me.mode} disabled={changing}
+                      <button key={m} type="button" aria-pressed={m === settings.mode} disabled={changing}
                         onClick={() => void change(() => setMode(m))}>{m}</button>
                     ))}
                   </div>
@@ -146,9 +178,9 @@ export function App() {
           <p className="notice" role="status">The portfolio was changed in another tab. You are now looking at {changed}.</p>
         )}
 
-        {error && <Notice error={error.error} onRetry={() => void run(error.query, me?.portfolio.id)} />}
+        {error && <Notice error={error.error} onRetry={() => void run(error.query, settings?.portfolio.id)} onLeave={leave} />}
 
-        {!error && results && me && (results.companies.length === 0 ? (
+        {!error && results && settings && (results.companies.length === 0 ? (
           <p className="notice">
             No company in {portfolio} has “{results.query}” in its name.{" "}
             <a href="/app/" onClick={(e) => { e.preventDefault(); search(""); }}>Show all</a>
@@ -192,10 +224,10 @@ export function App() {
                 <dd><time dateTime={me.session.tokenExpiresAt}>{utcTime(me.session.tokenExpiresAt)}</time></dd>
               </div>
             )}
-            {me.settingsVersion > 0 && (
+            {settings && settings.version > 0 && (
               <div>
                 <dt>Settings version</dt>
-                <dd>{me.settingsVersion}</dd>
+                <dd>{settings.version}</dd>
               </div>
             )}
           </dl>

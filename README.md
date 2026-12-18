@@ -2,7 +2,7 @@
 
 A local learning lab about login sessions. It mimics a portal in the middle of a migration: an old server-rendered site (Legacy.Mvc) and a new React app (SPA) that share one login session.
 
-This is Stage 5 of 6. Stage 1 built the skeleton: two logins, one shared cookie, and the session stored in Redis. Stage 2 let the user change portfolio and mode, stored them the naive way (as claims in the session ticket), and showed with tests that a change can be lost. Stage 3 fixes that: portfolio and mode move out of the ticket into Postgres, with a versioned copy in Redis. The ticket is not written again after login (only the normal renewal still writes it). The Stage 2 way is still there, bug included, so you can compare the two. Stage 4 keeps the tokens from Keycloak in Redis, beside the session (never in the ticket or the cookie). Before Legacy.Mvc sends an `/api/*` call on to Portal.Api, it refreshes the access token if it is about to expire, and only one request per session refreshes at a time. Stage 5 guards against a stale tab: a search sends the portfolio its page shows, and the server checks that it is still the current one.
+This is Stage 6 of 6, the last stage: the lab is complete. Stage 1 built the skeleton: two logins, one shared cookie, and the session stored in Redis. Stage 2 let the user change portfolio and mode, stored them the naive way (as claims in the session ticket), and showed with tests that a change can be lost. Stage 3 fixes that: portfolio and mode move out of the ticket into Postgres, with a versioned copy in Redis. The ticket is not written again after login (only the normal renewal still writes it). The Stage 2 way is still there, bug included, so you can compare the two. Stage 4 keeps the tokens from Keycloak in Redis, beside the session (never in the ticket or the cookie). Before Legacy.Mvc sends an `/api/*` call on to Portal.Api, it refreshes the access token if it is about to expire, and only one request per session refreshes at a time. Stage 5 guards against a stale tab: a search sends the portfolio its page shows, and the server checks that it is still the current one. Stage 6 makes the SPA and the API strict with each other: `/api/*` answers 401 or 403 and never a login page, every `/api/*` call must carry a CSRF header, the cookie gets the `__Host-` prefix, and the SPA loads its settings from the server on every start (see "SPA rules").
 
 ```
 Browser ──► Legacy.Mvc  https://localhost:7443   logins, session renewal, legacy pages, SPA files
@@ -141,6 +141,32 @@ Since Stage 3 this is true only with `Settings__Storage=Ticket` (see "Settings s
 5. In the Explorer, open the browser's network tools. A search sends the header `X-Portfolio-Id`. A search from a stale tab answers 409 first, then the SPA searches again.
 6. Send a suggestion from a stale tab. It is saved, with no notice: only searches are checked.
 
+## What to try in Stage 6
+
+1. Call the API without the CSRF header. The answer is 400 with `{"reason":"csrf_header_required"}`:
+
+   ```
+   curl -k -i https://localhost:7443/api/me
+   ```
+
+2. Call it again with the header. Now the answer is 401: you sent no cookie, so you are signed out. There is no `Location` header and no login page:
+
+   ```
+   curl -k -i -H "X-Portal-Csrf: 1" https://localhost:7443/api/me
+   ```
+
+3. Sign in as `anna` (Staff) and open the browser's developer tools (Application or Storage tab, Cookies). The cookie is `__Host-portal.auth`, with Secure, HttpOnly, SameSite `Lax`, path `/` and no domain.
+4. Open the Explorer (`/app/`) and look at the network tools. Every `/api/*` call sends `X-Portal-Csrf: 1`. On every start the SPA loads `/api/me/settings` and `/api/me` before the first search. Local storage and session storage are empty.
+5. In the Explorer, switch the portfolio and at once click Companies. The legacy page opens only after the switch has finished, and it shows the new portfolio.
+
+## SPA rules
+
+- **401 and 403, never a redirect.** A call to `/api/*` that is signed out answers 401. A call for a portfolio that is not yours answers 403. Neither has a `Location` header, so the SPA never gets a login page as its JSON. On 401 the SPA itself goes to the sign-in page. An unknown `/api/...` path answers 404 from the API, never the SPA's `index.html`.
+- **The CSRF header.** Every `/api/*` request through Legacy.Mvc must carry the header `X-Portal-Csrf`. Without it the answer is 400, before the session is read and before the call goes to Portal.Api. This covers Legacy.Mvc's own settings endpoints, the proxied endpoints and unknown paths. Why it works: a form on another site cannot set a header. A script on another site can try, but a custom header makes the browser ask the server first (a CORS preflight). No CORS policy exists in this lab, so the browser never sends the request. (.NET 11 also has an automatic CSRF check, but it covers only endpoints with antiforgery metadata. The proxy route has none, so `/api/*` needs this header.) The SPA adds the header in one place, the `request` function in `src/spa/src/api.ts`.
+- **The cookie prefix.** The cookie is `__Host-portal.auth`. A browser accepts a `__Host-` cookie only from an https page, with `Secure`, with path `/` and with no domain. So the cookie is sent only to this host, and no other host or path can set or replace it. Tests check these attributes on sign-in, on a renewal and on the cookie that logout deletes.
+- **Settings on every start.** `GET /api/me/settings` answers `{ "portfolio": { "id", "name" }, "portfolios": [ ... ], "mode", "version" }`. `GET /api/me` answers only who you are and the session: `{ "name", "idp", "session" }`. The SPA reads both on every start and keeps no settings in the browser.
+- **A switch finishes before you leave.** If you click Companies, Explorer, Log out or the brand link while a switch is still being saved, the SPA waits for the save to finish, then opens the link. So the next page never loads before the switch has landed.
+
 ## The refresh race
 
 Keycloak now gives **one-time refresh tokens**. A refresh token works once. The answer has a new refresh token, and the old one is dead.
@@ -180,11 +206,11 @@ Users keep several tabs open. Without the guard, this goes wrong:
 What the guard does (`src/Shared/Catalog/RenderedPortfolioGuard.cs`):
 
 - **What it compares.** Every search sends the id of the portfolio its page shows. The legacy search form has a hidden field `portfolioId`. The SPA sends the header `X-Portfolio-Id`. The guard compares this id with the user's current portfolio. A search without an id (a first page load, a bookmark) is not checked. An id that is not a number counts as a change.
-- **What happens on a change.** `GET /api/companies` answers 409 with `{ "reason": "portfolio_changed", "portfolio": { "id", "name" } }` and does not search. The SPA then shows a notice, reads `/api/me` again and searches again. The legacy page answers 200: it shows the current portfolio, runs the same search and shows the notice.
+- **What happens on a change.** `GET /api/companies` answers 409 with `{ "reason": "portfolio_changed", "portfolio": { "id", "name" } }` and does not search. The SPA then shows a notice, reads `/api/me/settings` again and searches again. The legacy page answers 200: it shows the current portfolio, runs the same search and shows the notice.
 - **One rule for both apps.** The same filter class runs on both search actions. It looks at the `[ApiController]` attribute to choose: an API answers 409, a legacy page gets the notice. The SPA has no copy of the rule. It only sends the id and reacts to 409.
 - **The comparison and the query cannot disagree.** A request reads the settings only once (`IUserSettings.GetAsync()`). The guard and the search use that same read. If the portfolio changes while a search runs, the search still answers for the portfolio it checked, and the next search shows the notice. `StaleTabTests.Search_that_started_before_the_change_answers_for_the_portfolio_it_checked` holds a search at that point and checks this.
 - **Only searches are checked.** A suggestion or a settings switch from a stale tab works as before. A suggestion does not depend on the portfolio, and a switch sets a new value anyway.
-- **Results name their portfolio.** `GET /api/companies` now answers `{ "portfolio": { "id", "name" }, "companies": [ ... ] }`. The SPA labels the list with this portfolio, not with the one from `/api/me`.
+- **Results name their portfolio.** `GET /api/companies` now answers `{ "portfolio": { "id", "name" }, "companies": [ ... ] }`. The SPA labels the list with this portfolio, not with the one from `/api/me/settings`.
 
 ## The lost update
 
@@ -242,7 +268,7 @@ The race tests hold request B after it read its ticket and its settings. `Portfo
 ### What the fix does not cover
 
 - **A page that is already open.** Another tab still shows the old portfolio until it loads again. If the user acts there, the server uses the current portfolio, not the one on the screen. Stage 5 adds a guard for searches (see "The stale tab").
-- **The SPA's two calls.** The SPA asks for the companies, then for `/api/me`. If a switch happens between the two calls, the list of one portfolio is shown with the name of the other. Done in Stage 5: the results carry their portfolio, and the SPA labels the list with it.
+- **The SPA's two calls.** The SPA asks for the companies, then for its settings. If a switch happens between the two calls, the list of one portfolio is shown with the name of the other. Done in Stage 5: the results carry their portfolio, and the SPA labels the list with it.
 - **A crash between Postgres and Redis.** A switch updates Postgres, then writes Redis. If the app stops between the two, Redis keeps the old version until the key expires (`Settings:CacheTtl`, 10 minutes by default).
 - **A portfolio that is no longer yours.** The settings survive logout. If the saved portfolio is taken away from the user, the pages answer 403. Signing in again fixes it: the login moves the settings to the first portfolio the user owns and raises the version. The 403 page still has no switch of its own.
 
@@ -252,7 +278,7 @@ The race tests hold request B after it read its ticket and its settings. `Portfo
 docker compose exec redis redis-cli --scan --pattern 'auth:ticket:*'
 ```
 
-There is one key per signed-in session. The cookie `portal.auth` holds only this key (encrypted). To read one session and its time to live, paste a key from the list:
+There is one key per signed-in session. The cookie `__Host-portal.auth` holds only this key (encrypted). To read one session and its time to live, paste a key from the list:
 
 ```
 docker compose exec redis redis-cli GET auth:ticket:PASTE_KEY_HERE
@@ -343,6 +369,7 @@ dotnet test --filter-not-trait "Category=Race"
 - `docker compose down` removes everything, including the Data Protection keys that protect the cookie. Restart both apps after `docker compose up` again (until you do, sign-in fails), and sign in again.
 - On the request that renews the session, the legacy page still shows the old times. The page is drawn from the ticket as it was read, before the renewal is written. The next request shows the new times.
 - Logout does not ask you to confirm any more. Legacy.Mvc sends the ID token to Keycloak as `id_token_hint`. A session without tokens (only the tests make one) still sends `client_id`, and Keycloak then asks.
+- Since Stage 6 the cookie is `__Host-portal.auth`. A browser that still has the old `portal.auth` cookie is signed out: sign in again. The old cookie is ignored and expires by itself.
 - A token refresh is not stopped when the browser cancels the call. Keycloak may already have used up the old refresh token, so the new one must still be stored.
 
 ## Stages
@@ -351,7 +378,7 @@ dotnet test --filter-not-trait "Category=Race"
 2. Reproduce: settings as ticket claims, and failing lost-update tests.
 3. Fix settings: Postgres as truth, versioned Redis cache, immutable ticket.
 4. Tokens: stored apart from the ticket, single refresh, one-time refresh tokens.
-5. Stale tab guard: compare the rendered portfolio with the current one. **(current)**
-6. SPA hygiene: 401/403 handling, required CSRF header, `__Host-` cookie.
+5. Stale tab guard: compare the rendered portfolio with the current one.
+6. SPA hygiene: 401/403 handling, required CSRF header, `__Host-` cookie, settings loaded on every start. **(current, the last stage)**
 
 The design is in `docs/superpowers/specs/2026-12-17-session-poc-design.md`.

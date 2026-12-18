@@ -62,6 +62,19 @@ var app = builder.Build();
 // Static files first, so /app/assets/* is served before routing could match the SPA fallback below.
 // UseStaticFiles reads wwwroot at run time, so a fresh SPA build needs no restart.
 app.UseStaticFiles();
+// The CSRF check for every /api/* path: Legacy.Mvc's own endpoints, the proxied ones and unknown paths alike. It runs
+// before routing, authentication and the proxy, so a request without the header changes nothing and is never forwarded.
+// (.NET 11's automatic CSRF check covers only endpoints with antiforgery metadata, and the proxy route has none.)
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api") && !context.Request.Headers.ContainsKey(SessionDefaults.CsrfHeader))
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await context.Response.WriteAsJsonAsync(new { reason = "csrf_header_required" });
+        return;
+    }
+    await next();
+});
 app.UseRouting();
 // Authentication runs for every routed request, the proxied /api/* included, so API calls also slide the session.
 app.UseAuthentication();

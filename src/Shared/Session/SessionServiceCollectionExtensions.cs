@@ -47,6 +47,8 @@ public static class SessionServiceCollectionExtensions
             options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
             options.Cookie.HttpOnly = true;
             options.Cookie.SameSite = SameSiteMode.Lax;
+            // The __Host- prefix needs Path=/ (the default would be the request's PathBase) and no Domain (none is set).
+            options.Cookie.Path = "/";
             options.SlidingExpiration = !readOnly;
         });
 

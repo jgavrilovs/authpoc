@@ -51,12 +51,13 @@ Findings from the Stage 1 final review that the later plans must account for.
 - Done: return the portfolio id with the search results (moved from Stage 3), so the SPA can label a list
   with the portfolio it really came from. `GET /api/companies` answers `{ portfolio, companies }`.
 
-## Stage 6
+## Stage 6 (done)
 
-- .NET 11's automatic CSRF check covers only endpoints with antiforgery metadata. The proxy
-  route has none, so `/api/*` needs the explicit header check.
-- The settings endpoints in Legacy.Mvc (`PUT /api/me/settings/portfolio` and `/mode`) have no
-  antiforgery token. They need the CSRF header too.
+- Done: .NET 11's automatic CSRF check covers only endpoints with antiforgery metadata. The proxy
+  route has none, so `/api/*` needs the explicit header check. (One middleware in Legacy.Mvc, before
+  routing, for every `/api/*` path.)
+- Done: the settings endpoints in Legacy.Mvc (`PUT /api/me/settings/portfolio` and `/mode`) have no
+  antiforgery token. They need the CSRF header too. (Covered by the same middleware.)
 
 ## Any stage
 
