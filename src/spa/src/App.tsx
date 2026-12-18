@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, type Company, type Me, getMe, searchCompanies } from "./api";
+import { ApiError, type Company, type Me, getMe, searchCompanies, setMode, setPortfolio } from "./api";
 
 type Results = { query: string; companies: Company[] };
 
@@ -26,6 +26,7 @@ export function App() {
   const [results, setResults] = useState<Results | null>(null);
   const [error, setError] = useState<Failure | null>(null);
   const [text, setText] = useState("");
+  const [changing, setChanging] = useState(false);
   const latest = useRef(0);
 
   // Each run gets a number; a response that is no longer the latest run is dropped.
@@ -49,6 +50,20 @@ export function App() {
   useEffect(() => { void run(""); }, [run]);
 
   const search = (q: string) => { setText(q); void run(q); };
+  // Send the change, then run the current search again; that also reloads /api/me, so the page shows what the server says.
+  const change = async (send: () => Promise<void>) => {
+    const q = results?.query ?? "";
+    setChanging(true);
+    try {
+      await send();
+    } catch (e) {
+      setError({ error: e instanceof ApiError ? e : new ApiError("failed"), query: q });
+      setChanging(false);
+      return;
+    }
+    setChanging(false);
+    void run(q);
+  };
   const submit = (e: FormEvent) => { e.preventDefault(); search(text); };
 
   const searched = results !== null && results.query !== "";
@@ -78,10 +93,26 @@ export function App() {
           <>
             <div className="page-head">
               <h1>Companies</h1>
-              <ul className="pills" aria-label="Current view">
-                <li className="pill"><span className="muted">Portfolio</span> {portfolio}</li>
-                <li className="pill"><span className="muted">Mode</span> {me.mode}</li>
-              </ul>
+              <div className="controls">
+                <div className="switch">
+                  <span className="switch-label muted" id="portfolio-label">Portfolio</span>
+                  <div className="switch-options" role="group" aria-labelledby="portfolio-label">
+                    {me.portfolios.map((p) => (
+                      <button key={p.id} type="button" aria-pressed={p.id === me.portfolio.id} disabled={changing}
+                        onClick={() => void change(() => setPortfolio(p.id))}>{p.name}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="switch">
+                  <span className="switch-label muted" id="mode-label">Mode</span>
+                  <div className="switch-options" role="group" aria-labelledby="mode-label">
+                    {["Simple", "Advanced"].map((m) => (
+                      <button key={m} type="button" aria-pressed={m === me.mode} disabled={changing}
+                        onClick={() => void change(() => setMode(m))}>{m}</button>
+                    ))}
+                  </div>
+                </div>
+              </div>
             </div>
 
             <form className="search" onSubmit={submit} role="search">

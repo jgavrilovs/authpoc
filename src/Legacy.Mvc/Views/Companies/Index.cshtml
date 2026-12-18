@@ -5,10 +5,26 @@
 }
 <div class="page-head">
     <h1>Companies</h1>
-    <ul class="pills" aria-label="Current view">
-        <li class="pill"><span class="muted">Portfolio</span> @Model.Portfolio.Name</li>
-        <li class="pill"><span class="muted">Mode</span> @Model.User.Mode</li>
-    </ul>
+    <div class="controls">
+        <form class="switch" method="post" action="/settings/portfolio" asp-antiforgery="true">
+            <span class="switch-label muted" id="portfolio-label">Portfolio</span>
+            <div class="switch-options" role="group" aria-labelledby="portfolio-label">
+                @foreach (var portfolio in Model.Portfolios)
+                {
+                    <button type="submit" name="portfolioId" value="@portfolio.Id" aria-pressed="@(portfolio.Id == Model.Portfolio.Id ? "true" : "false")">@portfolio.Name</button>
+                }
+            </div>
+        </form>
+        <form class="switch" method="post" action="/settings/mode" asp-antiforgery="true">
+            <span class="switch-label muted" id="mode-label">Mode</span>
+            <div class="switch-options" role="group" aria-labelledby="mode-label">
+                @foreach (var mode in Enum.GetValues<UserMode>())
+                {
+                    <button type="submit" name="mode" value="@mode" aria-pressed="@(mode == Model.User.Mode ? "true" : "false")">@mode</button>
+                }
+            </div>
+        </form>
+    </div>
 </div>
 
 <form class="search" method="get" action="/companies" role="search">

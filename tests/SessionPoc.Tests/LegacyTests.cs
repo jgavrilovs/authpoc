@@ -45,6 +45,33 @@ public sealed partial class LegacyTests(InfraFixture infra)
     }
 
     [Fact]
+    public async Task Companies_page_has_portfolio_and_mode_controls()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+
+        var html = await HtmlAsync(await client.GetAsync("/companies", Ct));
+
+        // One form per control, each with a token; a button per value; the current one is pressed.
+        var portfolioForm = Regex.Match(html, """<form[^>]*action="/settings/portfolio"[^>]*>.*?</form>""", RegexOptions.Singleline).Value;
+        var modeForm = Regex.Match(html, """<form[^>]*action="/settings/mode"[^>]*>.*?</form>""", RegexOptions.Singleline).Value;
+        Assert.Contains("method=\"post\"", portfolioForm);
+        Assert.Contains("method=\"post\"", modeForm);
+        Assert.Matches(AntiforgeryField(), portfolioForm);
+        Assert.Matches(AntiforgeryField(), modeForm);
+        Assert.Equal(["1:true", "2:false"], PressedButtons(portfolioForm, "portfolioId"));
+        Assert.Equal(["Simple:true", "Advanced:false"], PressedButtons(modeForm, "mode"));
+        Assert.Contains("Retail", portfolioForm);
+        Assert.Contains("Automotive", portfolioForm);
+    }
+
+    private static string[] PressedButtons(string form, string field) =>
+        Regex.Matches(form, $"""<button[^>]*name="{field}"[^>]*>""")
+            .Select(m => Regex.Match(m.Value, @"value=""([^""]+)""").Groups[1].Value + ":" + Regex.Match(m.Value, @"aria-pressed=""(\w+)""").Groups[1].Value)
+            .ToArray();
+
+    [Fact]
     public async Task Companies_page_shows_user_portfolio_mode_and_search()
     {
         await using var legacy = new LegacyFactory(infra);
