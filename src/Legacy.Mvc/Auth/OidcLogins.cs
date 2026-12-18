@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using SessionPoc.Catalog;
@@ -10,12 +12,16 @@ namespace SessionPoc.Legacy.Auth;
 
 /// <summary>
 /// The two Keycloak logins. Each scheme is named after its realm and configured from Oidc:{scheme}
-/// (Authority, ClientId, ClientSecret). The id token is only read at login: the ticket gets the portal's own claims
-/// (see CurrentUser) and no tokens.
+/// (Authority, ClientId, ClientSecret). The ticket gets the portal's own claims (see CurrentUser) and no tokens
+/// (SaveTokens stays false): the tokens go to TokenStore in Redis, under the session's key.
 /// </summary>
 public static class OidcLogins
 {
     public static readonly IReadOnlyList<string> Schemes = ["staff", "customers"];
+
+    /// <summary>HttpContext.Items keys: the login's tokens until the session key exists, and the id token for logout.</summary>
+    private static readonly object TokensItem = new();
+    private static readonly object IdTokenHintItem = new();
 
     public static AuthenticationBuilder AddOidcLogins(this AuthenticationBuilder auth, IConfiguration config)
     {
@@ -43,7 +49,12 @@ public static class OidcLogins
                 // because the ticket holds no sid or iss to check. Empty turns it off; the default is /signout-oidc.
                 options.RemoteSignOutPath = PathString.Empty;
 
-                options.Events.OnTokenValidated = ReplaceWithPortalUserAsync;
+                options.Events.OnTokenValidated = async context =>
+                {
+                    await ReplaceWithPortalUserAsync(context);
+                    if (context.Result is null) // not stopped by HandleResponse
+                        KeepTokensForSignIn(context);
+                };
                 options.Events.OnTicketReceived = EndLiveSessionAsync;
                 options.Events.OnRemoteFailure = context =>
                 {
@@ -51,11 +62,16 @@ public static class OidcLogins
                     context.HandleResponse();
                     return Task.CompletedTask;
                 };
-                // No id token is kept (until Stage 4), so the handler sends no id_token_hint. Keycloak then needs
-                // client_id to accept post_logout_redirect_uri, and asks the user to confirm the logout.
+                // The handler looks for the id token in the ticket (SaveTokens), where it never is. So the id token read
+                // before the Cookies sign-out (SetIdTokenHint) is sent as id_token_hint: Keycloak then knows the client
+                // and the session and logs out without asking (LogoutEndpoint, Keycloak 26). A session without tokens
+                // (the tests' sign-in) sends client_id instead, which Keycloak needs to accept post_logout_redirect_uri.
                 options.Events.OnRedirectToIdentityProviderForSignOut = context =>
                 {
-                    context.ProtocolMessage.ClientId = context.Options.ClientId;
+                    if (context.HttpContext.Items[IdTokenHintItem] is string idToken)
+                        context.ProtocolMessage.IdTokenHint = idToken;
+                    else
+                        context.ProtocolMessage.ClientId = context.Options.ClientId;
                     return Task.CompletedTask;
                 };
             });
@@ -88,6 +104,45 @@ public static class OidcLogins
         var settingsClaims = await context.HttpContext.RequestServices.GetRequiredService<IUserSettings>()
             .CreateAtLoginAsync(userId, portfolio.Id);
         context.Principal = user.ToPrincipal(settingsClaims);
+    }
+
+    /// <summary>
+    /// The token response is here, but the session key is not: the cookie handler creates it when it signs in.
+    /// So the tokens wait in the request's Items for StoreTokensAsync. AccessExpiresAt is by the injected clock.
+    /// </summary>
+    private static void KeepTokensForSignIn(TokenValidatedContext context)
+    {
+        var response = context.TokenEndpointResponse
+            ?? throw new InvalidOperationException("The login has no token response (only the code flow is used).");
+        var now = context.HttpContext.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+        context.HttpContext.Items[TokensItem] = new SessionTokens(
+            response.AccessToken,
+            response.RefreshToken,
+            response.IdToken,
+            now.AddSeconds(int.Parse(response.ExpiresIn, CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>
+    /// The cookie handler's OnSignedIn: the ticket is stored, and its properties carry the session key. Writes the
+    /// login's tokens under that key with the ticket's TTL. A sign-in without a login (no tokens kept) writes nothing.
+    /// </summary>
+    public static Task StoreTokensAsync(CookieSignedInContext context)
+    {
+        if (context.HttpContext.Items[TokensItem] is not SessionTokens tokens)
+            return Task.CompletedTask;
+        var services = context.HttpContext.RequestServices;
+        var ttl = context.Properties!.ExpiresUtc!.Value - services.GetRequiredService<TimeProvider>().GetUtcNow();
+        return services.GetRequiredService<TokenStore>().CreateAsync(SessionInfo.KeyOf(context.Properties), tokens, ttl);
+    }
+
+    /// <summary>Call before signing out of Cookies: that removes the tokens from Redis.</summary>
+    public static async Task SetIdTokenHintAsync(HttpContext context)
+    {
+        var auth = await context.AuthenticateAsync(SessionDefaults.Scheme);
+        if (!auth.Succeeded)
+            return;
+        var tokens = await context.RequestServices.GetRequiredService<TokenStore>().ReadAsync(SessionInfo.KeyOf(auth.Properties!));
+        context.Items[IdTokenHintItem] = tokens?.IdToken;
     }
 
     /// <summary>

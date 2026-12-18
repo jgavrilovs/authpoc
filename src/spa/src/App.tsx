@@ -163,6 +163,12 @@ export function App() {
               <dt>Expires at</dt>
               <dd><time dateTime={me.session.expiresAt}>{utcTime(me.session.expiresAt)}</time></dd>
             </div>
+            {me.session.tokenExpiresAt && (
+              <div>
+                <dt>Token expires at</dt>
+                <dd><time dateTime={me.session.tokenExpiresAt}>{utcTime(me.session.tokenExpiresAt)}</time></dd>
+              </div>
+            )}
             {me.settingsVersion > 0 && (
               <div>
                 <dt>Settings version</dt>

@@ -4,13 +4,14 @@ using Microsoft.AspNetCore.Mvc;
 using SessionPoc.Catalog;
 using SessionPoc.Session;
 using SessionPoc.Settings;
+using StackExchange.Redis;
 
 namespace SessionPoc.Api.Controllers;
 
 [ApiController]
 [Authorize(Policy = OwnPortfolio.PolicyName)]
 [Route("api/me")]
-public sealed class MeController(IUserSettings userSettings) : ControllerBase
+public sealed class MeController(IUserSettings userSettings, IConnectionMultiplexer redis) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> Get()
@@ -27,7 +28,7 @@ public sealed class MeController(IUserSettings userSettings) : ControllerBase
             Portfolios = OwnPortfolio.GetAll(HttpContext),
             settings.Mode,
             SettingsVersion = settings.Version,
-            Session = SessionInfo.From(auth.Properties!),
+            Session = await SessionInfo.ReadAsync(auth.Properties!, redis),
         });
     }
 }

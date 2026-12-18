@@ -127,7 +127,7 @@ public sealed class SessionWiringTests(InfraFixture infra)
     {
         var properties = new AuthenticationProperties { IssuedUtc = DateTimeOffset.UtcNow, ExpiresUtc = DateTimeOffset.UtcNow };
 
-        var error = Assert.Throws<InvalidOperationException>(() => SessionInfo.From(properties));
+        var error = Assert.Throws<InvalidOperationException>(() => SessionInfo.KeyOf(properties));
 
         Assert.Contains(SessionDefaults.SessionKeyItem, error.Message);
     }

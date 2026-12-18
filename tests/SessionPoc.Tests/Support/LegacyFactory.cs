@@ -114,6 +114,16 @@ public sealed class LegacyFactory(
         return client.PostAsync($"/signin-{login.Scheme}", form, TestContext.Current.CancellationToken);
     }
 
+    /// <summary>Logs in for real through <see cref="Idp"/> (so the session has tokens) and returns the auth cookie's value.</summary>
+    public async Task<string> LoginThroughIdpAsync(HttpClient client, string scheme = "staff", string username = "anna", string name = "Anna Berg")
+    {
+        var login = await StartLoginAsync(client, scheme);
+        var response = await FinishLoginAsync(client, login, username, name);
+        if (response.StatusCode != HttpStatusCode.Redirect || response.Headers.Location!.OriginalString.StartsWith("/?error"))
+            throw new InvalidOperationException($"Login failed: {(int)response.StatusCode} {response.Headers.Location}");
+        return AuthCookie ?? throw new InvalidOperationException("Login set no auth cookie.");
+    }
+
     /// <summary>
     /// With Separate storage the settings outlive the session, and every test signs in as the same user. So the sign-in
     /// first deletes anna's row and her cache key (test code may; the app writes the key only through the Lua script),

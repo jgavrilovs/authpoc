@@ -6,7 +6,8 @@ export type Me = {
   mode: string;
   /** 0 in Ticket storage, where settings have no version. */
   settingsVersion: number;
-  session: { keyPrefix: string; renewedAt: string; expiresAt: string };
+  /** tokenExpiresAt: when the access token expires; null for a session without tokens. */
+  session: { keyPrefix: string; renewedAt: string; expiresAt: string; tokenExpiresAt: string | null };
 };
 
 export type Company = { id: number; name: string; sector: string; country: string };

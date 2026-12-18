@@ -32,7 +32,8 @@ public sealed class AccountController : Controller
     public IActionResult ConfirmLogout() => View("Logout");
 
     /// <summary>
-    /// Ends the session here (Cookies removes the ticket from Redis), then at the user's own Keycloak realm.
+    /// Ends the session here (Cookies removes the ticket and the tokens from Redis), then at the user's own Keycloak realm,
+    /// with the id token, read before, as id_token_hint.
     /// A request that is no longer signed in (session gone from Redis) just goes home: its antiforgery token was
     /// issued to the user and would fail now. A signed-in request still has its token checked; a token that fails
     /// (for example from a tab opened before another user signed in) goes to the confirm page, which has a fresh token,
@@ -54,6 +55,7 @@ public sealed class AccountController : Controller
             return LocalRedirect("/logout");
         }
 
+        await OidcLogins.SetIdTokenHintAsync(HttpContext);
         return SignOut(new AuthenticationProperties { RedirectUri = "/" }, SessionDefaults.Scheme, User.GetCurrentUser().Idp);
     }
 }

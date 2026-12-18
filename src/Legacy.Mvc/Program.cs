@@ -32,6 +32,8 @@ builder.Services.Configure<CookieAuthenticationOptions>(SessionDefaults.Scheme, 
             context.RedirectUri = context.Request.PathBase + context.Options.LoginPath;
         return redirectToLogin(context);
     };
+    // The session key exists only now: the login's tokens are written under it.
+    options.Events.OnSignedIn = OidcLogins.StoreTokensAsync;
     // There is no access-denied page: a forbidden result is a plain 403. (CompaniesController renders its own 403 page.)
     options.Events.OnRedirectToAccessDenied = context =>
     {

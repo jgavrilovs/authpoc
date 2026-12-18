@@ -26,7 +26,10 @@ public static class SessionServiceCollectionExtensions
                 ?? throw new InvalidOperationException("ConnectionStrings:Redis is not set.")));
         // Portal.Api gets no writable store at all, so nothing there can inject one.
         if (!readOnly)
+        {
             services.AddSingleton<RedisTicketStore>();
+            services.AddSingleton<TokenStore>();
+        }
 
         var dataProtection = services.AddDataProtection().SetApplicationName(SessionDefaults.ApplicationName);
         // Portal.Api must never create keys: with an empty ring it would cache a ring that lacks Legacy.Mvc's key.

@@ -2,6 +2,9 @@
   "realm": "customers",
   "enabled": true,
   "sslRequired": "external",
+  "accessTokenLifespan": 60,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
   "registrationAllowed": false,
   "clients": [
     {

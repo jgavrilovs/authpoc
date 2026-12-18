@@ -74,7 +74,7 @@ public sealed class SharedSessionTests(InfraFixture infra) : IAsyncLifetime
         Assert.Equal(2, portfolios.Length);
         Assert.Equal(["id", "name"], PropertyNames(portfolios[0]));
         var session = me.GetProperty("session");
-        Assert.Equal(["keyPrefix", "renewedAt", "expiresAt"], PropertyNames(session));
+        Assert.Equal(["keyPrefix", "renewedAt", "expiresAt", "tokenExpiresAt"], PropertyNames(session));
         Assert.Equal(legacy.SessionKeyOf(cookie)[..6], session.GetProperty("keyPrefix").GetString());
         Assert.Equal(TimeSpan.FromMinutes(30), session.GetProperty("expiresAt").GetDateTimeOffset() - session.GetProperty("renewedAt").GetDateTimeOffset());
     }

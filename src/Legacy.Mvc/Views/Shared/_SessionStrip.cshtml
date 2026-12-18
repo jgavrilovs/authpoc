@@ -1,9 +1,10 @@
 @using Microsoft.AspNetCore.Authentication
 @inject IUserSettings UserSettings
+@inject StackExchange.Redis.IConnectionMultiplexer Redis
 @{
     // The cookie handler caches its result per request, so this does not read Redis a second time.
     var auth = await Context.AuthenticateAsync();
-    var session = auth.Succeeded ? SessionInfo.From(auth.Properties!) : null;
+    var session = auth.Succeeded ? await SessionInfo.ReadAsync(auth.Properties!, Redis) : null;
     // Loaded once per request, so this does not read the settings a second time. Version is 0 in Ticket storage.
     var settingsVersion = session is null ? 0 : (await UserSettings.GetAsync())?.Version ?? 0;
 }
@@ -20,6 +21,13 @@
                 <dt>Expires at</dt>
                 <dd><time datetime="@session.ExpiresAt.ToString("O")">@session.ExpiresAt.ToString("HH:mm:ss") UTC</time></dd>
             </div>
+            @if (session.TokenExpiresAt is { } tokenExpiresAt)
+            {
+                <div>
+                    <dt>Token expires at</dt>
+                    <dd><time datetime="@tokenExpiresAt.ToString("O")">@tokenExpiresAt.ToString("HH:mm:ss") UTC</time></dd>
+                </div>
+            }
             @if (settingsVersion > 0)
             {
                 <div>
