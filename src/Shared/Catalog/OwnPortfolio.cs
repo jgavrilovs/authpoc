@@ -11,7 +11,8 @@ namespace SessionPoc.Catalog;
 /// [Authorize(Policy = OwnPortfolio.PolicyName)], Legacy.Mvc by calling IAuthorizationService.AuthorizeAsync with the
 /// HttpContext as the resource, so it can render its own 403 page. The policy fails when the user is signed out (the
 /// attribute then challenges) or the portfolio is not (or no longer) the user's (the attribute then forbids). On success
-/// the portfolio is kept for the request; read it with <see cref="Get"/>.
+/// the portfolio and the user's list of portfolios, which the handler loads anyway, are kept for the request; read them
+/// with <see cref="Get"/> and <see cref="GetAll"/>.
 /// </summary>
 public sealed class OwnPortfolio : IAuthorizationRequirement
 {
@@ -23,6 +24,10 @@ public sealed class OwnPortfolio : IAuthorizationRequirement
             $"The {PolicyName} policy has not succeeded for this request. Apply it with [Authorize(Policy = OwnPortfolio.PolicyName)] " +
             "or run it with IAuthorizationService.AuthorizeAsync, passing the HttpContext as the resource.");
 
+    public static IReadOnlyList<Portfolio> GetAll(HttpContext context) =>
+        context.Items[typeof(IReadOnlyList<Portfolio>)] as IReadOnlyList<Portfolio>
+        ?? throw new InvalidOperationException($"The {PolicyName} policy has not succeeded for this request.");
+
     private sealed class Handler(CompanyCatalog catalog) : AuthorizationHandler<OwnPortfolio>
     {
         protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, OwnPortfolio requirement)
@@ -32,10 +37,12 @@ public sealed class OwnPortfolio : IAuthorizationRequirement
                 return;
 
             var user = context.User.GetCurrentUser();
-            var portfolio = (await catalog.GetPortfoliosAsync(user.UserId)).FirstOrDefault(p => p.Id == user.PortfolioId);
+            var portfolios = await catalog.GetPortfoliosAsync(user.UserId);
+            var portfolio = portfolios.FirstOrDefault(p => p.Id == user.PortfolioId);
             if (portfolio is null)
                 return;
 
+            http.Items[typeof(IReadOnlyList<Portfolio>)] = portfolios;
             http.Items[typeof(OwnPortfolio)] = portfolio;
             context.Succeed(requirement);
         }

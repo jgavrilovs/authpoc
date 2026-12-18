@@ -8,6 +8,7 @@ namespace SessionPoc.Legacy.Controllers;
 public sealed record CompaniesPage(
     CurrentUser User,
     Portfolio Portfolio,
+    IReadOnlyList<Portfolio> Portfolios,
     string? Query,
     IReadOnlyList<Company> Companies,
     string? Suggestion = null,
@@ -61,6 +62,6 @@ public sealed class CompaniesController(CompanyCatalog catalog, IAuthorizationSe
     {
         var portfolio = OwnPortfolio.Get(HttpContext);
         var companies = await catalog.SearchAsync(portfolio.Id, q);
-        return View("Index", new CompaniesPage(User.GetCurrentUser(), portfolio, q, companies, suggestion, error, sent));
+        return View("Index", new CompaniesPage(User.GetCurrentUser(), portfolio, OwnPortfolio.GetAll(HttpContext), q, companies, suggestion, error, sent));
     }
 }
