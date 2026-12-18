@@ -13,7 +13,7 @@ namespace SessionPoc.Tests.Support;
 /// storage sets Settings:Storage. UseSetting values reach the app as command-line arguments, the last configuration
 /// source of WebApplication.CreateBuilder, so they beat an environment variable such as Settings__Storage.
 /// </summary>
-public sealed class ApiFactory(InfraFixture infra, TimeProvider? time = null, string storage = "Ticket")
+public sealed class ApiFactory(InfraFixture infra, TimeProvider? time = null, string storage = "Separate")
     : WebApplicationFactory<MeController>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)

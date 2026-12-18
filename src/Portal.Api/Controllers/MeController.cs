@@ -26,6 +26,7 @@ public sealed class MeController(IUserSettings userSettings) : ControllerBase
             Portfolio = OwnPortfolio.Get(HttpContext),
             Portfolios = OwnPortfolio.GetAll(HttpContext),
             settings.Mode,
+            SettingsVersion = settings.Version,
             Session = SessionInfo.From(auth.Properties!),
         });
     }

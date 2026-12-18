@@ -4,6 +4,8 @@ export type Me = {
   portfolio: { id: number; name: string };
   portfolios: { id: number; name: string }[];
   mode: string;
+  /** 0 in Ticket storage, where settings have no version. */
+  settingsVersion: number;
   session: { keyPrefix: string; renewedAt: string; expiresAt: string };
 };
 

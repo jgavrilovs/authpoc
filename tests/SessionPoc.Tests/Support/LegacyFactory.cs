@@ -7,28 +7,33 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
+using Dapper;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using SessionPoc.Legacy.Controllers;
 using SessionPoc.Session;
 using SessionPoc.Settings;
+using StackExchange.Redis;
 
 namespace SessionPoc.Tests.Support;
 
 /// <summary>
 /// Legacy.Mvc in memory, on the infra containers, with no Keycloak: both OIDC schemes talk to <see cref="Idp"/>
 /// at https://idp.test (see <see cref="StartLoginAsync"/>). Adds POST /_test/signin, which signs in staff:anna
-/// (portfolio 1 unless ?portfolio= says otherwise, mode Simple). Clients share one cookie jar, <see cref="Cookies"/>.
+/// (portfolio 1 unless ?portfolio= says otherwise, mode Simple). With Separate storage it first resets anna's stored
+/// settings, so every test starts from the same place (see <see cref="TestSignIn"/>). Clients share one cookie jar,
+/// <see cref="Cookies"/>.
 /// Pass apiAddress to point the /api proxy at a running Portal.Api, and webRoot to serve static files from another folder.
 /// storage sets Settings:Storage (see <see cref="ApiFactory"/> for why it beats an environment variable).
 /// A request with the <see cref="RequestGate.Header"/> header is held by <see cref="Gate"/> once it has read its ticket.
 /// </summary>
 public sealed class LegacyFactory(
-    InfraFixture infra, TimeProvider? time = null, string? apiAddress = null, string? webRoot = null, string storage = "Ticket")
+    InfraFixture infra, TimeProvider? time = null, string? apiAddress = null, string? webRoot = null, string storage = "Separate")
     : WebApplicationFactory<HomeController>
 {
     public static readonly Uri Origin = new("https://localhost");
@@ -54,7 +59,7 @@ public sealed class LegacyFactory(
         {
             if (time is not null)
                 services.Replace(ServiceDescriptor.Singleton(time));
-            services.AddTransient<IStartupFilter, TestSignIn>();
+            services.AddTransient<IStartupFilter>(_ => new TestSignIn(storage));
             services.AddTransient<IStartupFilter>(_ => new GateFilter(Gate));
             // Static files and the SPA fallback both read StaticFileOptions from DI. (UseWebRoot is not enough: in
             // Development the static web assets manifest still serves the project's own wwwroot.)
@@ -109,7 +114,13 @@ public sealed class LegacyFactory(
         return client.PostAsync($"/signin-{login.Scheme}", form, TestContext.Current.CancellationToken);
     }
 
-    private sealed class TestSignIn : IStartupFilter
+    /// <summary>
+    /// With Separate storage the settings outlive the session, and every test signs in as the same user. So the sign-in
+    /// first deletes anna's row and her cache key (test code may; the app writes the key only through the Lua script),
+    /// then the app's own login step creates the row again with the requested portfolio, version 1. A portfolio that
+    /// does not exist (99 in the 403 tests) is created first with no owner, because user_settings references portfolios.
+    /// </summary>
+    private sealed class TestSignIn(string storage) : IStartupFilter
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
@@ -123,12 +134,25 @@ public sealed class LegacyFactory(
                 }
                 var portfolio = int.TryParse(context.Request.Query["portfolio"], out var id) ? id : 1;
                 var anna = new CurrentUser("staff:anna", "Anna Berg", "staff");
+                if (storage == "Separate")
+                    await ResetSettingsAsync(context.RequestServices, anna.UserId, portfolio);
                 var settingsClaims = await context.RequestServices.GetRequiredService<IUserSettings>()
                     .CreateAtLoginAsync(anna.UserId, portfolio);
                 await context.SignInAsync(SessionDefaults.Scheme, anna.ToPrincipal(settingsClaims));
             });
             next(app);
         };
+
+        private static async Task ResetSettingsAsync(IServiceProvider services, string userId, int portfolio)
+        {
+            await using (var conn = await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync())
+                await conn.ExecuteAsync(
+                    """
+                    insert into portfolios (id, name) values (@portfolio, 'Not yours') on conflict (id) do nothing;
+                    delete from user_settings where user_id = @userId;
+                    """, new { userId, portfolio });
+            await services.GetRequiredService<IConnectionMultiplexer>().GetDatabase().KeyDeleteAsync(SettingsCache.KeyOf(userId));
+        }
     }
 
     /// <summary>Puts the gate in front of the app's own pipeline, so it runs before UseAuthentication.</summary>

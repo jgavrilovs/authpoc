@@ -65,10 +65,11 @@ public sealed class SharedSessionTests(InfraFixture infra) : IAsyncLifetime
 
         var me = await JsonAsync(await GetWithCookieAsync(client, "/api/me", cookie));
 
-        Assert.Equal(["name", "idp", "portfolio", "portfolios", "mode", "session"], PropertyNames(me));
+        Assert.Equal(["name", "idp", "portfolio", "portfolios", "mode", "settingsVersion", "session"], PropertyNames(me));
         Assert.Equal("staff", me.GetProperty("idp").GetString());
         Assert.Equal(["id", "name"], PropertyNames(me.GetProperty("portfolio")));
         Assert.Equal(1, me.GetProperty("portfolio").GetProperty("id").GetInt32());
+        Assert.Equal(1, me.GetProperty("settingsVersion").GetInt32());
         var portfolios = me.GetProperty("portfolios").EnumerateArray().ToArray();
         Assert.Equal(2, portfolios.Length);
         Assert.Equal(["id", "name"], PropertyNames(portfolios[0]));

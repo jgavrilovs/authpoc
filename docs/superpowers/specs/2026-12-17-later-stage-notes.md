@@ -23,12 +23,15 @@ Findings from the Stage 1 final review that the later plans must account for.
 
 ## Stage 3
 
-- Portfolio and mode are read through `GetCurrentUser()` in several places. Split identity from
-  settings before adding `IUserSettings`.
-- The SPA calls `/api/companies`, then `/api/me`. A change in between labels one portfolio's
-  companies with the other's name. Return the portfolio id with the results; Stage 5 needs it too.
-- Both red tests in `LostUpdateTests` (renewal, and mode change) must turn green on
-  `Settings:Storage=Separate`.
+- Done: portfolio and mode are read through `GetCurrentUser()` in several places. Split identity
+  from settings before adding `IUserSettings`. (Task 1: `CurrentUser` is identity only.)
+- Moved to Stage 5: the SPA calls `/api/companies`, then `/api/me`. A change in between labels one
+  portfolio's companies with the other's name. Return the portfolio id with the results.
+- Done: both red tests in `LostUpdateTests` (renewal, and mode change) are green on
+  `Settings:Storage=Separate` and still red on `Ticket`.
+- Found in Stage 3: settings now survive logout, so "log out and sign in again" on the 403 page no
+  longer gets the user out of a portfolio that is no longer theirs. Decide in Stage 5 (stale tab
+  guard) whether the 403 page offers a switch instead.
 
 ## Stage 4
 
@@ -39,6 +42,11 @@ Findings from the Stage 1 final review that the later plans must account for.
 - Read the id token before signing out of `Cookies`, or `id_token_hint` will be empty.
 - After `invalid_grant`, sign out and answer 401 without proxying. Signing out also stops that
   request's own renewal.
+
+## Stage 5
+
+- Return the portfolio id with the search results (moved from Stage 3), so the SPA can label a list
+  with the portfolio it really came from.
 
 ## Stage 6
 

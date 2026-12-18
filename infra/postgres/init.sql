@@ -17,6 +17,15 @@ create table user_portfolios (
     primary key (user_id, portfolio_id)
 );
 
+-- The user's current portfolio and mode (Stage 3, Settings:Storage=Separate). version goes up by one on every change;
+-- the Redis cache keeps only the highest version it has seen.
+create table user_settings (
+    user_id      text primary key,
+    portfolio_id int  not null references portfolios (id),
+    mode         text not null,
+    version      int  not null
+);
+
 create table suggestions (
     id         int generated always as identity primary key,
     user_id    text not null,

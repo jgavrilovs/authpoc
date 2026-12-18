@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.AspNetCore.Authentication;
 using Npgsql;
 using SessionPoc.Session;
+using SessionPoc.Settings;
 using SessionPoc.Tests.Support;
 using StackExchange.Redis;
 
@@ -31,6 +32,25 @@ public sealed class OidcLoginTests(InfraFixture infra) : IAsyncLifetime
     public async Task Login_puts_only_the_portal_user_in_the_ticket()
     {
         await using var legacy = new LegacyFactory(infra);
+        using var client = legacy.CreateHttpsClient();
+        var login = await legacy.StartLoginAsync(client, "customers");
+
+        var response = await legacy.FinishLoginAsync(client, login, "carl", "Carl Lund");
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/companies", response.Headers.Location!.OriginalString);
+        var ticket = await StoredTicketAsync(legacy.SessionKeyOf(legacy.AuthCookie!));
+        Assert.Equal(
+            [("sub", "customers:carl"), ("name", "Carl Lund"), ("idp", "customers")],
+            ticket!.Principal.Claims.Select(c => (c.Type, c.Value)));
+        // The settings are in Postgres instead: first portfolio, Simple, version 1. No test changes carl's settings.
+        Assert.Equal(new UserSettings(1, UserMode.Simple, 1), await StoredSettings.RowAsync(infra, "customers:carl"));
+    }
+
+    [Fact]
+    public async Task Login_on_ticket_storage_puts_the_settings_in_the_ticket()
+    {
+        await using var legacy = new LegacyFactory(infra, storage: "Ticket");
         using var client = legacy.CreateHttpsClient();
         var login = await legacy.StartLoginAsync(client, "customers");
 

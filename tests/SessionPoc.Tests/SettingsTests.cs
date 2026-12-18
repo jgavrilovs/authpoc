@@ -12,7 +12,10 @@ using StackExchange.Redis;
 
 namespace SessionPoc.Tests;
 
-/// <summary>Changing portfolio and mode: the legacy forms and the JSON calls the SPA makes, both through Legacy.Mvc.</summary>
+/// <summary>
+/// Changing portfolio and mode: the legacy forms and the JSON calls the SPA makes, both through Legacy.Mvc. On Separate
+/// storage (the default) unless a test says Ticket. The test sign-in resets anna's settings to version 1.
+/// </summary>
 [Collection(InfraCollection.Name)]
 public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
 {
@@ -30,7 +33,10 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
     private async Task<AuthenticationTicket> StoredTicketAsync(string key) =>
         TicketSerializer.Default.Deserialize((byte[])(await _redis.GetDatabase().StringGetAsync(SessionDefaults.TicketKeyPrefix + key))!)!;
 
-    private async Task<UserSettings> StoredSettingsAsync(string key) => TicketUserSettings.FromClaims((await StoredTicketAsync(key)).Principal)!;
+    private async Task<byte[]> StoredTicketBytesAsync(string key) =>
+        (byte[])(await _redis.GetDatabase().StringGetAsync(SessionDefaults.TicketKeyPrefix + key))!;
+
+    private Task<UserSettings?> StoredSettingsAsync() => StoredSettings.RowAsync(infra);
 
     private int TicketKeyCount() =>
         _redis.GetServers().First().Keys(pattern: SessionDefaults.TicketKeyPrefix + "*").Count();
@@ -69,9 +75,7 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         var page = await client.GetStringAsync("/companies", Ct);
         Assert.Contains("Automotive", page);
         Assert.Equal(key, legacy.SessionKeyOf(legacy.AuthCookie!));
-        var settings = await StoredSettingsAsync(key);
-        Assert.Equal(2, settings.PortfolioId);
-        Assert.Equal(UserMode.Simple, settings.Mode);
+        Assert.Equal(new UserSettings(2, UserMode.Simple, 2), await StoredSettingsAsync());
     }
 
     [Fact]
@@ -88,9 +92,7 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         var page = await client.GetStringAsync("/companies", Ct);
         Assert.Contains("Advanced", page);
         Assert.Equal(key, legacy.SessionKeyOf(legacy.AuthCookie!));
-        var settings = await StoredSettingsAsync(key);
-        Assert.Equal(UserMode.Advanced, settings.Mode);
-        Assert.Equal(1, settings.PortfolioId);
+        Assert.Equal(new UserSettings(1, UserMode.Advanced, 2), await StoredSettingsAsync());
     }
 
     [Fact]
@@ -107,6 +109,8 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         var me = JsonDocument.Parse(await client.GetStringAsync("/api/me", Ct)).RootElement;
         Assert.Equal(2, me.GetProperty("portfolio").GetProperty("id").GetInt32());
         Assert.Equal("Simple", me.GetProperty("mode").GetString());
+        Assert.Equal(2, me.GetProperty("settingsVersion").GetInt32());
+        Assert.Equal(new UserSettings(2, UserMode.Simple, 2), await StoredSettingsAsync());
     }
 
     [Fact]
@@ -123,6 +127,8 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         var me = JsonDocument.Parse(await client.GetStringAsync("/api/me", Ct)).RootElement;
         Assert.Equal("Advanced", me.GetProperty("mode").GetString());
         Assert.Equal(1, me.GetProperty("portfolio").GetProperty("id").GetInt32());
+        Assert.Equal(2, me.GetProperty("settingsVersion").GetInt32());
+        Assert.Equal(new UserSettings(1, UserMode.Advanced, 2), await StoredSettingsAsync());
     }
 
     [Theory]
@@ -131,8 +137,8 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
     public async Task Portfolio_not_the_users_own_is_400(int portfolioId)
     {
         await using var legacy = new LegacyFactory(infra);
-        var key = legacy.SessionKeyOf(await legacy.SignInAsync());
-        var before = await StoredTicketAsync(key);
+        await legacy.SignInAsync();
+        var before = await StoredSettingsAsync();
         using var client = legacy.CreateHttpsClient();
 
         var form = await PostFormAsync(client, "/settings/portfolio", new() { ["portfolioId"] = portfolioId.ToString() });
@@ -140,7 +146,7 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.BadRequest, form.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, api.StatusCode);
-        Assert.Equal(TicketUserSettings.FromClaims(before.Principal), await StoredSettingsAsync(key));
+        Assert.Equal(before, await StoredSettingsAsync());
     }
 
     [Theory]
@@ -151,8 +157,8 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
     public async Task Unknown_mode_is_400(string mode)
     {
         await using var legacy = new LegacyFactory(infra);
-        var key = legacy.SessionKeyOf(await legacy.SignInAsync());
-        var before = await StoredSettingsAsync(key);
+        await legacy.SignInAsync();
+        var before = await StoredSettingsAsync();
         using var client = legacy.CreateHttpsClient();
 
         var form = await PostFormAsync(client, "/settings/mode", new() { ["mode"] = mode });
@@ -162,7 +168,7 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, form.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, api.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, number.StatusCode);
-        Assert.Equal(before, await StoredSettingsAsync(key));
+        Assert.Equal(before, await StoredSettingsAsync());
     }
 
     [Theory]
@@ -206,14 +212,14 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
     public async Task Form_change_without_antiforgery_token_is_400(string url, string field, string value)
     {
         await using var legacy = new LegacyFactory(infra);
-        var key = legacy.SessionKeyOf(await legacy.SignInAsync());
-        var before = await StoredSettingsAsync(key);
+        await legacy.SignInAsync();
+        var before = await StoredSettingsAsync();
         using var client = legacy.CreateHttpsClient();
 
         var response = await PostFormAsync(client, url, new() { [field] = value }, withToken: false);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(before, await StoredSettingsAsync(key));
+        Assert.Equal(before, await StoredSettingsAsync());
     }
 
     [Fact]
@@ -245,5 +251,103 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         var portfolios = me.GetProperty("portfolios").EnumerateArray().ToArray();
         Assert.Equal(["Retail", "Automotive"], portfolios.Select(p => p.GetProperty("name").GetString()));
         Assert.Equal([1, 2], portfolios.Select(p => p.GetProperty("id").GetInt32()));
+    }
+
+    [Theory]
+    [InlineData("/api/me/settings/portfolio", """{"portfolioId":2}""", 2, "Simple")]
+    [InlineData("/api/me/settings/mode", """{"mode":"Advanced"}""", 1, "Advanced")]
+    public async Task Ticket_storage_change_rewrites_the_ticket(string url, string json, int portfolioId, string mode)
+    {
+        await using var legacy = new LegacyFactory(infra, storage: "Ticket");
+        var key = legacy.SessionKeyOf(await legacy.SignInAsync());
+        using var client = legacy.CreateHttpsClient();
+
+        var response = await client.PutAsync(url, new StringContent(json, System.Text.Encoding.UTF8, "application/json"), Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal(key, legacy.SessionKeyOf(legacy.AuthCookie!));
+        Assert.Equal(new UserSettings(portfolioId, Enum.Parse<UserMode>(mode), 0),
+            TicketUserSettings.FromClaims((await StoredTicketAsync(key)).Principal));
+    }
+
+    [Fact]
+    public async Task Version_goes_up_by_one_per_change()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+        Assert.Equal(1, (await StoredSettingsAsync())!.Version);
+
+        await PutJsonAsync(client, "/api/me/settings/mode", new { mode = "Advanced" });
+        Assert.Equal(2, (await StoredSettingsAsync())!.Version);
+
+        await PostFormAsync(client, "/settings/portfolio", new() { ["portfolioId"] = "2" });
+        Assert.Equal(new UserSettings(2, UserMode.Advanced, 3), await StoredSettingsAsync());
+    }
+
+    [Fact]
+    public async Task Settings_survive_logout_and_login()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await legacy.SignInAsync();
+        using var client = legacy.CreateHttpsClient();
+        await PutJsonAsync(client, "/api/me/settings/portfolio", new { portfolioId = 2 });
+        await PutJsonAsync(client, "/api/me/settings/mode", new { mode = "Advanced" });
+
+        var logout = await PostFormAsync(client, "/logout", []);
+        Assert.Equal(HttpStatusCode.Redirect, logout.StatusCode);
+        Assert.Null(legacy.AuthCookie);
+        // A real login (not the test sign-in, which resets the settings): the app's login step keeps the existing row.
+        var login = await legacy.StartLoginAsync(client, "staff");
+        await legacy.FinishLoginAsync(client, login, "anna", "Anna Berg");
+
+        Assert.Equal(new UserSettings(2, UserMode.Advanced, 3), await StoredSettingsAsync());
+        var page = await client.GetStringAsync("/companies", Ct);
+        Assert.Contains("Automotive", page);
+        Assert.Contains("<dt>Settings version</dt>", page);
+    }
+
+    [Fact]
+    public async Task Ticket_is_not_rewritten_by_a_change()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        var key = legacy.SessionKeyOf(await legacy.SignInAsync());
+        using var client = legacy.CreateHttpsClient();
+        var before = await StoredTicketBytesAsync(key);
+
+        await PostFormAsync(client, "/settings/mode", new() { ["mode"] = "Advanced" });
+        await PutJsonAsync(client, "/api/me/settings/portfolio", new { portfolioId = 2 });
+
+        Assert.Equal(new UserSettings(2, UserMode.Advanced, 3), await StoredSettingsAsync());
+        Assert.Equal(before, await StoredTicketBytesAsync(key));
+        Assert.Equal(["sub", "name", "idp"], (await StoredTicketAsync(key)).Principal.Claims.Select(c => c.Type));
+    }
+
+    [Fact]
+    public async Task Api_reads_settings_changed_by_legacy()
+    {
+        await using var legacy = new LegacyFactory(infra);
+        await using var api = new ApiFactory(infra);
+        var cookie = await legacy.SignInAsync();
+        using var legacyClient = legacy.CreateHttpsClient();
+        using var apiClient = api.CreateHttpsClient();
+        // Portal.Api reads first, so its cache holds version 1 before the change.
+        var first = await GetMeFromApiAsync(apiClient, cookie);
+        Assert.Equal(1, first.GetProperty("settingsVersion").GetInt32());
+
+        await PutJsonAsync(legacyClient, "/api/me/settings/portfolio", new { portfolioId = 2 });
+        var me = await GetMeFromApiAsync(apiClient, cookie);
+
+        Assert.Equal(2, me.GetProperty("portfolio").GetProperty("id").GetInt32());
+        Assert.Equal(2, me.GetProperty("settingsVersion").GetInt32());
+    }
+
+    private static async Task<JsonElement> GetMeFromApiAsync(HttpClient client, string cookie)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/me");
+        request.Headers.Add("Cookie", $"{SessionDefaults.CookieName}={cookie}");
+        var response = await client.SendAsync(request, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement;
     }
 }

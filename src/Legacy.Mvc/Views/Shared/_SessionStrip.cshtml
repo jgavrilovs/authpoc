@@ -1,8 +1,11 @@
 @using Microsoft.AspNetCore.Authentication
+@inject IUserSettings UserSettings
 @{
     // The cookie handler caches its result per request, so this does not read Redis a second time.
     var auth = await Context.AuthenticateAsync();
     var session = auth.Succeeded ? SessionInfo.From(auth.Properties!) : null;
+    // Loaded once per request, so this does not read the settings a second time. Version is 0 in Ticket storage.
+    var settingsVersion = session is null ? 0 : (await UserSettings.GetAsync())?.Version ?? 0;
 }
 @if (session is not null)
 {
@@ -17,6 +20,13 @@
                 <dt>Expires at</dt>
                 <dd><time datetime="@session.ExpiresAt.ToString("O")">@session.ExpiresAt.ToString("HH:mm:ss") UTC</time></dd>
             </div>
+            @if (settingsVersion > 0)
+            {
+                <div>
+                    <dt>Settings version</dt>
+                    <dd>@settingsVersion</dd>
+                </div>
+            }
         </dl>
     </footer>
 }
