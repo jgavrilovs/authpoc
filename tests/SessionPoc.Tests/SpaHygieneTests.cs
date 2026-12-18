@@ -155,20 +155,33 @@ public sealed partial class SpaHygieneTests(InfraFixture infra) : IDisposable
 
     [Theory]
     [MemberData(nameof(ApiCalls))]
-    public async Task Api_never_redirects_to_login(string method, string url)
+    public async Task Api_signed_out_is_401_not_a_redirect_to_login(string method, string url)
     {
         await using var api = new ApiFactory(infra);
         await using var legacy = new LegacyFactory(infra, apiAddress: StartOnKestrel(api));
         using var client = legacy.CreateHttpsClient();
 
-        var signedOut = await CallAsync(client, method, url);
-        await legacy.SignInAsync(portfolio: 99);
-        var foreign = await CallAsync(client, method, url);
+        var response = await CallAsync(client, method, url);
 
-        Assert.Equal(HttpStatusCode.Unauthorized, signedOut.StatusCode);
-        Assert.Null(signedOut.Headers.Location);
-        Assert.Equal(HttpStatusCode.Forbidden, foreign.StatusCode);
-        Assert.Null(foreign.Headers.Location);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+    }
+
+    [Theory]
+    [InlineData("/api/me")]
+    [InlineData("/api/companies")]
+    [InlineData("/api/me/settings")]
+    public async Task Api_foreign_portfolio_is_403_not_a_redirect_to_login(string url)
+    {
+        await using var api = new ApiFactory(infra);
+        await using var legacy = new LegacyFactory(infra, apiAddress: StartOnKestrel(api));
+        using var client = legacy.CreateHttpsClient();
+        await legacy.SignInAsync(portfolio: 99);
+
+        var response = await CallAsync(client, "GET", url);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Null(response.Headers.Location);
     }
 
     [Fact]

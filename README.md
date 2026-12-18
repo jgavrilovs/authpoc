@@ -155,7 +155,7 @@ Since Stage 3 this is true only with `Settings__Storage=Ticket` (see "Settings s
    curl -k -i -H "X-Portal-Csrf: 1" https://localhost:7443/api/me
    ```
 
-3. Sign in as `anna` (Staff) and open the browser's developer tools (Application or Storage tab, Cookies). The cookie is `__Host-portal.auth`, with Secure, HttpOnly, SameSite `Lax`, path `/` and no domain.
+3. Sign in as `anna` (Staff) and open the browser's developer tools (Application or Storage tab, Cookies). The cookie is `__Host-portal.auth`, with Secure, HttpOnly, SameSite `Lax`, path `/` and no domain. The server sends no Domain attribute. For such a cookie the developer tools show the host (`localhost`) in the Domain column.
 4. Open the Explorer (`/app/`) and look at the network tools. Every `/api/*` call sends `X-Portal-Csrf: 1`. On every start the SPA loads `/api/me/settings` and `/api/me` before the first search. Local storage and session storage are empty.
 5. In the Explorer, switch the portfolio and at once click Companies. The legacy page opens only after the switch has finished, and it shows the new portfolio.
 
@@ -351,6 +351,8 @@ Only the race tests:
 ```
 dotnet test --filter-trait "Category=Race"
 ```
+
+This filter selects only the lost-update tests. The refresh race is tested in `TokenRefreshTests` and the stale tab in `StaleTabTests`.
 
 The race tests on `Ticket` storage, the Stage 2 way. **2 tests fail on purpose** (the two lost-update tests above), and the Separate-only test is skipped:
 

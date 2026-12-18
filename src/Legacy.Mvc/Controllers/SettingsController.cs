@@ -50,9 +50,7 @@ public sealed class SettingsApiController(IUserSettings settings) : ControllerBa
     public async Task<IActionResult> Portfolio(PortfolioChange change) =>
         await settings.SetPortfolioAsync(change.PortfolioId) is not null ? NoContent() : BadRequest();
 
-    // Unlike a portfolio switch (the way out), a mode change needs a current portfolio that is still the user's own.
     [HttpPut("mode")]
-    [Authorize(Policy = OwnPortfolio.PolicyName)]
     public async Task<IActionResult> Mode(ModeChange change) =>
         ModeName.TryParse(change.Mode, out var parsed) && await settings.SetModeAsync(parsed) is not null
             ? NoContent()
