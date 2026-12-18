@@ -23,6 +23,7 @@ namespace SessionPoc.Tests.Support;
 /// at https://idp.test (see <see cref="StartLoginAsync"/>). Adds POST /_test/signin, which signs in staff:anna
 /// (portfolio 1 unless ?portfolio= says otherwise, mode Simple). Clients share one cookie jar, <see cref="Cookies"/>.
 /// Pass apiAddress to point the /api proxy at a running Portal.Api, and webRoot to serve static files from another folder.
+/// A request with the <see cref="RequestGate.Header"/> header is held by <see cref="Gate"/> once it has read its ticket.
 /// </summary>
 public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null, string? apiAddress = null, string? webRoot = null)
     : WebApplicationFactory<HomeController>
@@ -33,6 +34,9 @@ public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null,
     public CookieContainer Cookies { get; } = new();
 
     public FakeIdp Idp { get; } = new();
+
+    /// <summary>Holds the one request that carries the <see cref="RequestGate.Header"/> header. One use per factory.</summary>
+    public RequestGate Gate { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -47,6 +51,7 @@ public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null,
             if (time is not null)
                 services.Replace(ServiceDescriptor.Singleton(time));
             services.AddTransient<IStartupFilter, TestSignIn>();
+            services.AddTransient<IStartupFilter>(_ => new GateFilter(Gate));
             // Static files and the SPA fallback both read StaticFileOptions from DI. (UseWebRoot is not enough: in
             // Development the static web assets manifest still serves the project's own wwwroot.)
             if (webRoot is not null)
@@ -118,5 +123,59 @@ public sealed class LegacyFactory(InfraFixture infra, TimeProvider? time = null,
             });
             next(app);
         };
+    }
+
+    /// <summary>Puts the gate in front of the app's own pipeline, so it runs before UseAuthentication.</summary>
+    private sealed class GateFilter(RequestGate gate) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, nextMiddleware) =>
+            {
+                if (context.Request.Headers.ContainsKey(RequestGate.Header))
+                    await gate.HoldAsync(context);
+                await nextMiddleware(context);
+            });
+            next(app);
+        };
+    }
+}
+
+/// <summary>
+/// Test-only. Holds one request right after it has read its ticket from Redis, until the test releases it, so the test
+/// can run another request in between. The order comes from these two signals, not from timing.
+///
+/// Why reading early is enough (CookieAuthenticationHandler and AuthenticationHandler, release/11.0):
+/// - IAuthenticationHandlerProvider is scoped and keeps one handler per scheme for the request, so UseAuthentication,
+///   [Authorize] and SignInAsync later get this same handler instance.
+/// - AuthenticationHandler.AuthenticateAsync runs HandleAuthenticateAsync only once (HandleAuthenticateOnceAsync caches
+///   _authenticateTask), and CookieAuthenticationHandler.EnsureCookieTicket reads the cookie and calls
+///   SessionStore.RetrieveAsync only once (_readCookieTask). So the request keeps the ticket it read here.
+/// - HandleAuthenticateAsync calls CheckForRefreshAsync, which decides about renewal here, with the clock as it is now,
+///   and keeps a clone of this ticket (_refreshTicket). FinishResponseAsync, registered with Response.OnStarting in
+///   InitializeHandlerAsync, writes that clone with SessionStore.RenewAsync, unless the request called SignInAsync
+///   or SignOutAsync (_signInCalled, _signOutCalled).
+/// </summary>
+public sealed class RequestGate
+{
+    public const string Header = "X-Test-Gate";
+
+    /// <summary>A broken test fails after this long instead of hanging.</summary>
+    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+
+    private readonly TaskCompletionSource _ticketRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Completes when the held request has read its ticket (and decided about renewal).</summary>
+    public Task WaitUntilTicketReadAsync() => _ticketRead.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+
+    /// <summary>Lets the held request continue.</summary>
+    public void Release() => _released.TrySetResult();
+
+    internal async Task HoldAsync(HttpContext context)
+    {
+        await context.AuthenticateAsync(SessionDefaults.Scheme);
+        _ticketRead.TrySetResult();
+        await _released.Task.WaitAsync(Timeout, context.RequestAborted);
     }
 }

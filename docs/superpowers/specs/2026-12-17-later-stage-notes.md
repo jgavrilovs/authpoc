@@ -25,6 +25,8 @@ Findings from the Stage 1 final review that the later plans must account for.
   settings before adding `IUserSettings`.
 - The SPA calls `/api/companies`, then `/api/me`. A change in between labels one portfolio's
   companies with the other's name. Return the portfolio id with the results; Stage 5 needs it too.
+- Both red tests in `LostUpdateTests` (renewal, and mode change) must turn green on
+  `Settings:Storage=Separate`.
 
 ## Stage 4
 
@@ -40,6 +42,8 @@ Findings from the Stage 1 final review that the later plans must account for.
 
 - .NET 11's automatic CSRF check covers only endpoints with antiforgery metadata. The proxy
   route has none, so `/api/*` needs the explicit header check.
+- The settings endpoints in Legacy.Mvc (`PUT /api/me/settings/portfolio` and `/mode`) have no
+  antiforgery token. They need the CSRF header too.
 
 ## Any stage
 
