@@ -189,14 +189,12 @@ public sealed partial class SettingsTests(InfraFixture infra) : IAsyncLifetime
         using var client = legacy.CreateHttpsClient();
         var before = TicketKeyCount();
 
-        // No antiforgery token: the filter would answer 400 first, so take a token from the sign-in page.
-        var page = await client.GetStringAsync("/", Ct);
+        // No antiforgery token is needed: [Authorize] is checked by the authorization middleware, before MVC's filters.
         var fields = new Dictionary<string, string> { [field] = value };
-        if (AntiforgeryField().Match(page) is { Success: true } token)
-            fields["__RequestVerificationToken"] = token.Groups[1].Value;
         var response = await client.PostAsync(url, new FormUrlEncodedContent(fields), Ct);
 
-        Assert.True(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.BadRequest);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/", response.Headers.Location!.OriginalString);
         Assert.Null(legacy.AuthCookie);
         Assert.Equal(before, TicketKeyCount());
     }

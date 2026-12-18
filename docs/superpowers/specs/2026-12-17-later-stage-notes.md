@@ -16,8 +16,10 @@ Findings from the Stage 1 final review that the later plans must account for.
   creates a new one.
 - Portfolio and mode changes both rewrite the whole ticket, so two at once can lose an update
   with no renewal involved.
-- `SignInAsync` with new properties restarts the session lifetime. Decide whether that is wanted.
-- Decide how the kept red test lives beside a green suite.
+- `SignInAsync` with new properties restarts the session lifetime. Decided in Stage 2: accepted, a
+  change counts as activity.
+- The kept red tests carry the trait `Category=Race` and run in the default `dotnet test`, so the
+  suite is red by two until Stage 3. The README has the filter commands.
 
 ## Stage 3
 

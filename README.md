@@ -76,7 +76,7 @@ All credentials in this repo are local, dev-only values.
 2. Switch the portfolio on the legacy page. The list now shows the companies of the new portfolio.
 3. Open the Explorer link. It shows the same portfolio and mode. Switch them there, then go back to the legacy page: it shows the new values too.
 4. Watch the session strip. The session prefix does not change, but "Renewed at" and "Expires at" move: every switch writes the ticket again and starts the 30 minutes again.
-5. Look at the ticket in Redis (see below) before and after a switch. It is the same key. Only the `portfolio_id` or `mode` claim in the value has changed.
+5. Look at the ticket in Redis (see below) before and after a switch. It is the same key. In the value, the `portfolio_id` or `mode` claim has changed, and so have the issued and expires times.
 
 Each switch reads the user from the ticket, changes one value and writes the whole ticket back under the same key. The next section shows why this is a problem.
 
