@@ -14,7 +14,8 @@ public sealed record CompaniesPage(
     IReadOnlyList<Company> Companies,
     string? Suggestion = null,
     string? SuggestionError = null,
-    bool SuggestionSent = false);
+    bool SuggestionSent = false,
+    bool PortfolioChanged = false);
 
 // Signed out: the cookie handler redirects to the sign-in choice. Signed in with a portfolio that is not the user's own:
 // 403 with a normal page. Every action runs the OwnPortfolio policy itself (ForbiddenPageAsync) instead of using it as
@@ -24,13 +25,18 @@ public sealed class CompaniesController(CompanyCatalog catalog, IAuthorizationSe
 {
     public const int MaxSuggestionLength = 200;
 
+    /// <summary>
+    /// The search form sends the portfolio id the page was rendered with. When another tab has changed the portfolio
+    /// since, the guard records it, and the page shows the current portfolio with a notice.
+    /// </summary>
     [HttpGet("/companies")]
+    [RenderedPortfolioGuard]
     public async Task<IActionResult> Index(string? q, bool sent = false)
     {
         if (await ForbiddenPageAsync() is { } forbidden)
             return forbidden;
 
-        return await PageAsync(q, sent: sent);
+        return await PageAsync(q, sent: sent, portfolioChanged: RenderedPortfolioGuard.PortfolioChanged(HttpContext));
     }
 
     [HttpPost("/suggestions")]
@@ -59,12 +65,13 @@ public sealed class CompaniesController(CompanyCatalog catalog, IAuthorizationSe
         return View("Forbidden");
     }
 
-    private async Task<IActionResult> PageAsync(string? q, string? suggestion = null, string? error = null, bool sent = false)
+    private async Task<IActionResult> PageAsync(
+        string? q, string? suggestion = null, string? error = null, bool sent = false, bool portfolioChanged = false)
     {
         var portfolio = OwnPortfolio.Get(HttpContext);
         var companies = await catalog.SearchAsync(portfolio.Id, q);
         // The OwnPortfolio policy has succeeded, so the user has settings.
         var mode = (await userSettings.GetAsync())!.Mode;
-        return View("Index", new CompaniesPage(mode, portfolio, OwnPortfolio.GetAll(HttpContext), q, companies, suggestion, error, sent));
+        return View("Index", new CompaniesPage(mode, portfolio, OwnPortfolio.GetAll(HttpContext), q, companies, suggestion, error, sent, portfolioChanged));
     }
 }

@@ -27,7 +27,14 @@
     </div>
 </div>
 
+@if (Model.PortfolioChanged)
+{
+    <p class="notice" role="status">The portfolio was changed in another tab. You are now looking at @(Model.Portfolio.Name).</p>
+}
+
 <form class="search" method="get" action="/companies" role="search">
+    @* The portfolio this page shows. The search checks it is still the current one (RenderedPortfolioGuard). *@
+    <input type="hidden" name="portfolioId" value="@Model.Portfolio.Id">
     <label for="q">Search by name</label>
     <input id="q" name="q" type="search" value="@Model.Query" autocomplete="off">
     <button class="button">Search</button>

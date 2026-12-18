@@ -87,9 +87,12 @@ public sealed class SharedSessionTests(InfraFixture infra) : IAsyncLifetime
         var cookie = await legacy.SignInAsync();
         using var client = api.CreateHttpsClient();
 
-        var companies = await JsonAsync(await GetWithCookieAsync(client, "/api/companies?q=ik", cookie));
+        var search = await JsonAsync(await GetWithCookieAsync(client, "/api/companies?q=ik", cookie));
 
-        var ikea = Assert.Single(companies.EnumerateArray());
+        Assert.Equal(["portfolio", "companies"], PropertyNames(search));
+        Assert.Equal(["id", "name"], PropertyNames(search.GetProperty("portfolio")));
+        Assert.Equal(1, search.GetProperty("portfolio").GetProperty("id").GetInt32());
+        var ikea = Assert.Single(search.GetProperty("companies").EnumerateArray());
         Assert.Equal(["id", "name", "sector", "country"], PropertyNames(ikea));
         Assert.Equal("IKEA", ikea.GetProperty("name").GetString());
         Assert.Equal("Home furnishing", ikea.GetProperty("sector").GetString());

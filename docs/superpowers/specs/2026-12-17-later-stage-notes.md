@@ -25,7 +25,7 @@ Findings from the Stage 1 final review that the later plans must account for.
 
 - Done: portfolio and mode are read through `GetCurrentUser()` in several places. Split identity
   from settings before adding `IUserSettings`. (Task 1: `CurrentUser` is identity only.)
-- Moved to Stage 5: the SPA calls `/api/companies`, then `/api/me`. A change in between labels one
+- Moved to Stage 5, done in Stage 5: the SPA calls `/api/companies`, then `/api/me`. A change in between labels one
   portfolio's companies with the other's name. Return the portfolio id with the results.
 - Done: both red tests in `LostUpdateTests` (renewal, and mode change) are green on
   `Settings:Storage=Separate` and still red on `Ticket`.
@@ -48,8 +48,8 @@ Findings from the Stage 1 final review that the later plans must account for.
 
 ## Stage 5
 
-- Return the portfolio id with the search results (moved from Stage 3), so the SPA can label a list
-  with the portfolio it really came from.
+- Done: return the portfolio id with the search results (moved from Stage 3), so the SPA can label a list
+  with the portfolio it really came from. `GET /api/companies` answers `{ portfolio, companies }`.
 
 ## Stage 6
 

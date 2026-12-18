@@ -12,9 +12,15 @@ export type Me = {
 
 export type Company = { id: number; name: string; sector: string; country: string };
 
-/** forbidden: the portfolio is not the user's own (403). failed: anything else. */
+/** The results and the portfolio they came from. */
+export type CompanySearch = { portfolio: { id: number; name: string }; companies: Company[] };
+
+/**
+ * forbidden: the portfolio is not the user's own (403). portfolio_changed: the search sent a portfolio that is no
+ * longer the current one (409; the server decides this). failed: anything else.
+ */
 export class ApiError extends Error {
-  constructor(public kind: "forbidden" | "failed") {
+  constructor(public kind: "forbidden" | "portfolio_changed" | "failed") {
     super(kind);
   }
 }
@@ -32,12 +38,16 @@ async function send(url: string, init: RequestInit = {}): Promise<Response> {
     return new Promise<Response>(() => {});
   }
   if (response.status === 403) throw new ApiError("forbidden");
+  if (response.status === 409) {
+    const body: { reason?: string } | null = await response.json().catch(() => null);
+    if (body?.reason === "portfolio_changed") throw new ApiError("portfolio_changed");
+  }
   if (!response.ok) throw new ApiError("failed");
   return response;
 }
 
-async function get<T>(url: string): Promise<T> {
-  return (await send(url)).json();
+async function get<T>(url: string, headers: Record<string, string> = {}): Promise<T> {
+  return (await send(url, { headers })).json();
 }
 
 async function put(url: string, body: unknown): Promise<void> {
@@ -46,7 +56,9 @@ async function put(url: string, body: unknown): Promise<void> {
 
 export const getMe = () => get<Me>("/api/me");
 
-export const searchCompanies = (q: string) => get<Company[]>(`/api/companies?q=${encodeURIComponent(q)}`);
+/** portfolioId: the portfolio the page shows. The server answers 409 (portfolio_changed) when it is no longer the current one. */
+export const searchCompanies = (q: string, portfolioId: number) =>
+  get<CompanySearch>(`/api/companies?q=${encodeURIComponent(q)}`, { "X-Portfolio-Id": String(portfolioId) });
 
 export const setPortfolio = (portfolioId: number) => put("/api/me/settings/portfolio", { portfolioId });
 

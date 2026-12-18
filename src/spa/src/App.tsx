@@ -1,7 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, type Company, type Me, getMe, searchCompanies, setMode, setPortfolio } from "./api";
+import { ApiError, type CompanySearch, type Me, getMe, searchCompanies, setMode, setPortfolio } from "./api";
 
-type Results = { query: string; companies: Company[] };
+type Results = { query: string } & CompanySearch;
 
 const utcTime = (iso: string) => new Date(iso).toISOString().slice(11, 19) + " UTC";
 
@@ -25,21 +25,38 @@ export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [results, setResults] = useState<Results | null>(null);
   const [error, setError] = useState<Failure | null>(null);
+  /** The portfolio name, when another tab changed the portfolio and the last search moved to it. */
+  const [changed, setChanged] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [changing, setChanging] = useState(false);
   const latest = useRef(0);
 
   // Each run gets a number; a response that is no longer the latest run is dropped.
-  const run = useCallback(async (q: string) => {
+  // shown: the portfolio the page shows. Without it (first load, after this page's own change) /api/me is read first.
+  const run = useCallback(async (q: string, shown?: number) => {
     const id = ++latest.current;
     try {
-      const found = await searchCompanies(q);
+      const portfolioId = shown ?? (await getMe()).portfolio.id;
+      if (id !== latest.current) return;
+      let found: CompanySearch;
+      let changed = false;
+      try {
+        found = await searchCompanies(q, portfolioId);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.kind === "portfolio_changed")) throw e;
+        // Another tab changed the portfolio. Read the current one and search again for it.
+        changed = true;
+        const fresh = await getMe();
+        if (id !== latest.current) return;
+        found = await searchCompanies(q, fresh.portfolio.id);
+      }
       if (id !== latest.current) return;
       // Fetched after the search has answered, not in parallel: only then does /api/me see the renewal the search caused.
       const current = await getMe();
       if (id !== latest.current) return;
       setMe(current);
-      setResults({ query: q, companies: found });
+      setResults({ query: q, ...found });
+      setChanged(changed ? found.portfolio.name : null);
       setError(null);
     } catch (e) {
       if (id !== latest.current) return;
@@ -49,8 +66,9 @@ export function App() {
 
   useEffect(() => { void run(""); }, [run]);
 
-  const search = (q: string) => { setText(q); void run(q); };
-  // Send the change, then run the current search again; that also reloads /api/me, so the page shows what the server says.
+  const search = (q: string) => { setText(q); void run(q, me?.portfolio.id); };
+  // Send the change, then run the current search again. With no portfolio given, the run reads /api/me first, so this
+  // page's own change is not taken for a change in another tab.
   const change = async (send: () => Promise<void>) => {
     const q = results?.query ?? "";
     setChanging(true);
@@ -67,7 +85,8 @@ export function App() {
   const submit = (e: FormEvent) => { e.preventDefault(); search(text); };
 
   const searched = results !== null && results.query !== "";
-  const portfolio = me?.portfolio.name;
+  // Label results with the portfolio the search answered for, not with what /api/me says.
+  const portfolio = results?.portfolio.name;
 
   return (
     <>
@@ -123,7 +142,11 @@ export function App() {
           </>
         )}
 
-        {error && <Notice error={error.error} onRetry={() => void run(error.query)} />}
+        {changed && !error && (
+          <p className="notice" role="status">The portfolio was changed in another tab. You are now looking at {changed}.</p>
+        )}
+
+        {error && <Notice error={error.error} onRetry={() => void run(error.query, me?.portfolio.id)} />}
 
         {!error && results && me && (results.companies.length === 0 ? (
           <p className="notice">
